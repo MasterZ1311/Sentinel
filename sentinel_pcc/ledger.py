@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -48,6 +49,17 @@ class PoEMLedger:
                 )
                 """
             )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS verdict_bindings (
+                    verdict_id TEXT PRIMARY KEY,
+                    incident_id TEXT NOT NULL,
+                    intent_sha256 TEXT NOT NULL,
+                    entry_hmac TEXT NOT NULL,
+                    consumed INTEGER NOT NULL DEFAULT 0
+                )
+                """
+            )
             self._conn.commit()
 
     def _compute_hmac(
@@ -60,11 +72,55 @@ class PoEMLedger:
         verdict_status: str,
         prev_hmac: str,
     ) -> str:
-        payload = (
-            f"{seq}|{timestamp_iso}|{incident_id}|{event_type}|"
-            f"{cpb_hash}|{verdict_status}|{prev_hmac}"
+        payload = json.dumps(
+            [seq, timestamp_iso, incident_id, event_type, cpb_hash, verdict_status, prev_hmac],
+            separators=(",", ":"),
         ).encode("utf-8")
         return hmac.new(self._secret, payload, hashlib.sha256).hexdigest()
+
+    def bind_verdict(
+        self,
+        verdict_id: str,
+        incident_id: str,
+        intent_sha256: str,
+        entry_hmac: str,
+    ) -> None:
+        """Bind a TVK verdict_id to its canonical RemediationIntent SHA-256."""
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO verdict_bindings (verdict_id, incident_id, intent_sha256, entry_hmac, consumed) "
+                "VALUES (?, ?, ?, ?, 0)",
+                (verdict_id, incident_id, intent_sha256, entry_hmac),
+            )
+            self._conn.commit()
+
+    def verify_and_consume_verdict(
+        self,
+        verdict_id: str,
+        intent_sha256: str,
+        entry_hmac: str,
+    ) -> tuple[bool, str]:
+        """Verify verdict_id matches its signed intent hash and consume single-use token."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT intent_sha256, entry_hmac, consumed FROM verdict_bindings WHERE verdict_id = ?",
+                (verdict_id,),
+            ).fetchone()
+            if row is None:
+                return (False, "verdict_unregistered")
+            bound_hash, bound_hmac, consumed = row
+            if not hmac.compare_digest(bound_hash, intent_sha256):
+                return (False, "verdict_intent_mismatch")
+            if not hmac.compare_digest(bound_hmac, entry_hmac):
+                return (False, "verdict_hmac_mismatch")
+            if consumed:
+                return (False, "verdict_replay_blocked")
+            self._conn.execute(
+                "UPDATE verdict_bindings SET consumed = 1 WHERE verdict_id = ?",
+                (verdict_id,),
+            )
+            self._conn.commit()
+            return (True, "bound_ok")
 
     def append_step(
         self,
@@ -74,6 +130,9 @@ class PoEMLedger:
         verdict_status: str,
     ) -> PoEMLedgerEntry:
         """Append a cryptographically chained execution receipt."""
+        for val in (incident_id, event_type, verdict_status):
+            if any(ch in val for ch in ("\n", "\r", "\x00")):
+                raise ValueError("ledger_field_control_char_forbidden")
         cpb_hash = hashlib.sha256(cpb_payload.encode("utf-8")).hexdigest()
         ts = datetime.now(timezone.utc)
         ts_iso = ts.isoformat()

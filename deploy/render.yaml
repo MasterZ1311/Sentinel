@@ -1,0 +1,67 @@
+# Render Blueprint for Sentinel-PCC (Out-of-Band Control Plane + Private Target Sandbox)
+# Note: For a $0/mo Render Free Web Service single-container deployment, switch
+# controlplane `plan: free`, remove `disk:` & `sentinel-pcc-sandbox`, and set
+# SENTINEL_SANDBOX_MODE=memory + SENTINEL_LEDGER_PATH=/tmp/poem_ledger.db.
+
+services:
+  - type: web
+    name: sentinel-pcc-controlplane
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile.controlplane
+    dockerContext: .
+    plan: starter
+    region: oregon
+    healthCheckPath: /health
+    disk:
+      name: sentinel-poem-ledger
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: SENTINEL_ENV
+        value: prod
+      - key: SENTINEL_HMAC_SECRET
+        sync: false
+      - key: SENTINEL_CONTROL_PLANE_TOKEN
+        sync: false
+      - key: SENTINEL_SANDBOX_TOKEN
+        sync: false
+      - key: SENTINEL_LEDGER_PATH
+        value: /data/poem_ledger.db
+      - key: SENTINEL_LLM_PROVIDER
+        value: mock
+      - key: SENTINEL_LLM_TIMEOUT_SEC
+        value: "15.0"
+      - key: SENTINEL_LLM_MAX_RETRIES
+        value: "2"
+      - key: SENTINEL_ACTUATOR_MODE
+        value: sandbox
+      - key: SENTINEL_SANDBOX_MODE
+        value: http
+      - key: SENTINEL_TARGET_BASE_URL
+        fromService:
+          type: pserv
+          name: sentinel-pcc-sandbox
+          property: hostport
+      - key: SENTINEL_N1_ALPHA
+        value: "0.75"
+      - key: SENTINEL_TELEMETRY_TTL_SEC
+        value: "10.0"
+      - key: SENTINEL_HOLD_WINDOW_SEC
+        value: "30.0"
+      - key: SENTINEL_LATCH_MAX_R
+        value: "3"
+      - key: SENTINEL_LATCH_WINDOW_SEC
+        value: "300"
+
+  - type: pserv
+    name: sentinel-pcc-sandbox
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile.sandbox
+    dockerContext: .
+    plan: starter
+    region: oregon
+    envVars:
+      - key: PORT
+        value: "8010"
+      - key: SENTINEL_SANDBOX_TOKEN
+        sync: false

@@ -1,0 +1,40 @@
+# Sentinel-PCC Production TLS Reverse Proxy (Caddy 2)
+# - Local / behind upstream LB: leave SENTINEL_SITE_ADDRESS=":80" (default)
+# - Public VM with DNS: set SENTINEL_SITE_ADDRESS="ops.yourdomain.com" for automatic HTTPS (Let's Encrypt)
+{
+	admin localhost:2019
+	email {$SENTINEL_ACME_EMAIL:ops@example.com}
+}
+
+{$SENTINEL_SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "geolocation=(), microphone=(), camera=()"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+
+	# Optional Defense-in-Depth for Public Internet Prod Deployments:
+	# Mutating routes (/api/v1/inventory, /api/v1/incidents/*/{approve,reject}) enforce X-Control-Plane-Token
+	# and /api/v1/demo/* returns 403 in SENTINEL_ENV=prod. To also gate read-only routes
+	# (/api/v1/telemetry/snapshot, /api/v1/incidents, /api/v1/ledger) at the edge:
+	#
+	# @protected_reads {
+	#     path /api/v1/telemetry/snapshot /api/v1/incidents* /api/v1/ledger* /api/v1/dora/*
+	# }
+	# basic_auth @protected_reads {
+	#     ops $2a$14$REPLACE_WITH_CADDY_HASH_PASSWORD
+	# }
+
+	reverse_proxy controlplane:8000 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+		health_uri /health
+		health_interval 15s
+		health_timeout 3s
+	}
+}

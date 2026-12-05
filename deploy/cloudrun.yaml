@@ -1,0 +1,121 @@
+# Google Cloud Run Service Manifest (serving.knative.dev/v1)
+# Tier 0 ($0/mo idle): scale-to-zero minScale=0, maxScale=3, multi-container sidecar isolation.
+# Prerequisite: create Secret Manager secrets before applying:
+#   sentinel-hmac-secret, sentinel-control-plane-token, sentinel-sandbox-token
+# Deploy:
+#   gcloud run services replace deploy/cloudrun.yaml --region us-central1
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: sentinel-pcc-controlplane
+  labels:
+    app.kubernetes.io/name: sentinel-pcc
+    app.kubernetes.io/part-of: sentinel-pcc
+  annotations:
+    run.googleapis.com/ingress: all
+    run.googleapis.com/launch-stage: BETA
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "3"
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/startup-cpu-boost: "true"
+        run.googleapis.com/container-dependencies: '{"controlplane":["target-sandbox"]}'
+    spec:
+      containerConcurrency: 40
+      timeoutSeconds: 60
+      serviceAccountName: sentinel-pcc-runner@PROJECT_ID.iam.gserviceaccount.com
+      volumes:
+        - name: ledger-data
+          emptyDir:
+            medium: Memory
+            sizeLimit: 128Mi
+      containers:
+        - name: controlplane
+          image: REGION-docker.pkg.dev/PROJECT_ID/sentinel-pcc/controlplane:0.1.0
+          ports:
+            - name: http1
+              containerPort: 8080
+          env:
+            - name: SENTINEL_ENV
+              value: "prod"
+            - name: SENTINEL_SANDBOX_MODE
+              value: "http"
+            - name: SENTINEL_TARGET_BASE_URL
+              value: "http://127.0.0.1:8010"
+            - name: SENTINEL_ACTUATOR_MODE
+              value: "sandbox"
+            - name: SENTINEL_LEDGER_PATH
+              value: "/data/poem_ledger.db"
+            - name: SENTINEL_LLM_PROVIDER
+              value: "mock"
+            - name: SENTINEL_LLM_TIMEOUT_SEC
+              value: "15.0"
+            - name: SENTINEL_LLM_MAX_RETRIES
+              value: "2"
+            - name: SENTINEL_N1_ALPHA
+              value: "0.75"
+            - name: SENTINEL_TELEMETRY_TTL_SEC
+              value: "10.0"
+            - name: SENTINEL_HOLD_WINDOW_SEC
+              value: "30.0"
+            - name: SENTINEL_LATCH_MAX_R
+              value: "3"
+            - name: SENTINEL_LATCH_WINDOW_SEC
+              value: "300"
+            - name: SENTINEL_HMAC_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-hmac-secret
+                  key: latest
+            - name: SENTINEL_CONTROL_PLANE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-control-plane-token
+                  key: latest
+            - name: SENTINEL_SANDBOX_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-sandbox-token
+                  key: latest
+          volumeMounts:
+            - name: ledger-data
+              mountPath: /data
+          resources:
+            limits:
+              cpu: "1000m"
+              memory: "512Mi"
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 15
+            timeoutSeconds: 3
+        - name: target-sandbox
+          image: REGION-docker.pkg.dev/PROJECT_ID/sentinel-pcc/sandbox:0.1.0
+          env:
+            - name: SENTINEL_SANDBOX_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-sandbox-token
+                  key: latest
+          resources:
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8010
+            initialDelaySeconds: 1
+            periodSeconds: 3
+            failureThreshold: 6

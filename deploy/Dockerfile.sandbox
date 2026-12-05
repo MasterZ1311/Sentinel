@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1.7
+# Sentinel-PCC 3-Tier Microservice Target Sandbox (Layer 1)
+# Deployed out-of-band from the Control Plane to enforce fault isolation (FM-C5-3).
+# Contains zero sentinel_pcc/ or dashboard/ code and zero control-plane secrets.
+
+FROM python:3.13-slim AS python-builder
+WORKDIR /build
+RUN python -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/venv/bin/pip install --no-cache-dir \
+        "fastapi>=0.115.0" \
+        "uvicorn>=0.30.0" \
+        "pydantic>=2.8.0" \
+        "prometheus-client>=0.20.0"
+
+FROM python:3.13-slim AS runtime
+LABEL org.opencontainers.image.title="sentinel-pcc-sandbox" \
+      org.opencontainers.image.description="Sentinel-PCC Out-of-Band 3-Tier Microservice Fault Target Sandbox" \
+      org.opencontainers.image.version="0.1.0"
+
+ARG UID=10002
+ARG GID=10002
+
+RUN groupadd -g ${GID} -r sandbox \
+    && useradd -u ${UID} -g ${GID} -r -s /sbin/nologin -d /app sandbox \
+    && mkdir -p /app \
+    && chown -R ${UID}:${GID} /app
+
+WORKDIR /app
+
+COPY --from=python-builder /opt/venv /opt/venv
+COPY --chown=${UID}:${GID} sandbox/ ./sandbox/
+
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONPATH="/app" \
+    PYTHONDONTWRITEBYTECODE="1" \
+    PYTHONUNBUFFERED="1" \
+    TMPDIR="/tmp" \
+    PORT="8010"
+
+USER ${UID}:${GID}
+EXPOSE 8010
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.getenv(\"PORT\", \"8010\")}/health', timeout=3).read()"
+
+CMD ["sh", "-c", "exec uvicorn sandbox.target_app:app --host 0.0.0.0 --port ${PORT:-8010} --proxy-headers --forwarded-allow-ips='*'"]

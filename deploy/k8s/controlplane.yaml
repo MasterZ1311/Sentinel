@@ -1,0 +1,181 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sentinel-poem-ledger
+  namespace: sentinel-pcc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinel-controlplane
+  namespace: sentinel-pcc
+  labels:
+    app: sentinel-controlplane
+    app.kubernetes.io/part-of: sentinel-pcc
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: sentinel-controlplane
+  template:
+    metadata:
+      labels:
+        app: sentinel-controlplane
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controlplane
+          image: ghcr.io/PROJECT_OWNER/sentinel-pcc-controlplane:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: PORT
+              value: "8000"
+            - name: SENTINEL_ENV
+              value: "prod"
+            - name: SENTINEL_LEDGER_PATH
+              value: "/data/poem_ledger.db"
+            - name: SENTINEL_DASHBOARD_DIST
+              value: "/app/dashboard/dist"
+            - name: SENTINEL_SANDBOX_MODE
+              value: "http"
+            - name: SENTINEL_TARGET_BASE_URL
+              value: "http://sentinel-target-sandbox:8010"
+            - name: SENTINEL_ACTUATOR_MODE
+              value: "sandbox"
+            - name: SENTINEL_LLM_PROVIDER
+              value: "mock"
+            - name: SENTINEL_LLM_TIMEOUT_SEC
+              value: "15.0"
+            - name: SENTINEL_LLM_MAX_RETRIES
+              value: "2"
+            - name: SENTINEL_N1_ALPHA
+              value: "0.75"
+            - name: SENTINEL_TELEMETRY_TTL_SEC
+              value: "10.0"
+            - name: SENTINEL_HOLD_WINDOW_SEC
+              value: "30.0"
+            - name: SENTINEL_LATCH_MAX_R
+              value: "3"
+            - name: SENTINEL_LATCH_WINDOW_SEC
+              value: "300"
+            - name: SENTINEL_HMAC_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-pcc-secrets
+                  key: SENTINEL_HMAC_SECRET
+            - name: SENTINEL_CONTROL_PLANE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-pcc-secrets
+                  key: SENTINEL_CONTROL_PLANE_TOKEN
+            - name: SENTINEL_SANDBOX_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-pcc-secrets
+                  key: SENTINEL_SANDBOX_TOKEN
+            - name: SENTINEL_LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-pcc-secrets
+                  key: SENTINEL_LLM_API_KEY
+                  optional: true
+          volumeMounts:
+            - name: ledger-data
+              mountPath: /data
+            - name: tmp-dir
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "512Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+      volumes:
+        - name: ledger-data
+          persistentVolumeClaim:
+            claimName: sentinel-poem-ledger
+        - name: tmp-dir
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sentinel-controlplane
+  namespace: sentinel-pcc
+spec:
+  type: ClusterIP
+  selector:
+    app: sentinel-controlplane
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: controlplane-egress-isolation
+  namespace: sentinel-pcc
+spec:
+  podSelector:
+    matchLabels:
+      app: sentinel-controlplane
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: sentinel-target-sandbox
+      ports:
+        - protocol: TCP
+          port: 8010
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+        - protocol: TCP
+          port: 443

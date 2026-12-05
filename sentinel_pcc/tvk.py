@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from collections.abc import Callable
 from datetime import datetime
 
@@ -63,7 +65,7 @@ class TrustedVerificationKernel:
         self.alpha = alpha
         self.ttl_seconds = ttl_seconds
         self._idemp_lock = threading.RLock()
-        self._idempotency_cache: dict[str, VerificationVerdict] = {}
+        self._idempotency_cache: OrderedDict[str, tuple[str, VerificationVerdict]] = OrderedDict()
         self._eval_history: list[EvalScorecard] = []
 
     def verify(
@@ -75,11 +77,18 @@ class TrustedVerificationKernel:
         dry_run_checker: Callable[[RemediationIntent], tuple[bool, str]] | None = None,
     ) -> VerificationVerdict:
         """Deterministically evaluate a GenAI CausalProofBundle against live telemetry."""
+        req_hash = ""
         if idempotency_key:
+            req_hash = hashlib.sha256(
+                (bundle.model_dump_json() + "|" + snapshot.model_dump_json()).encode("utf-8")
+            ).hexdigest()
             with self._idemp_lock:
                 cached = self._idempotency_cache.get(idempotency_key)
                 if cached is not None:
-                    return cached
+                    cached_hash, cached_verdict = cached
+                    if cached_hash != req_hash:
+                        raise ValueError("idempotency_key_payload_mismatch")
+                    return cached_verdict
 
         t0 = time.perf_counter()
         reasons: list[str] = []
@@ -103,36 +112,64 @@ class TrustedVerificationKernel:
         if not n1_res.passed:
             reasons.append(n1_res.reason)
 
-        # 4. Symptom EOP Policy & Erlang Anti-Masking Latch Check.
-        eop = self.registry.get_eop(bundle.intent.eop_id)
-        eop_action_ok = eop is not None and bundle.intent.action_type in eop.allowed_actions
-        if eop is None:
-            reasons.append(f"eop_not_found:{bundle.intent.eop_id}")
-        elif not eop_action_ok:
-            reasons.append(f"eop_action_forbidden:{bundle.intent.action_type.value}_for_{eop.eop_id}")
-
+        # 4. Symptom EOP Policy, Blast-Radius, Dry-Run & Erlang Anti-Masking Latch Check.
         target_node = next((n for n in snapshot.nodes if n.service_id == bundle.intent.target_id), None)
         current_sha = target_node.current_git_sha if target_node else "unknown"
-        is_mutating_restart = bundle.intent.action_type in (
-            ActionType.RESTART_SERVICE,
-            ActionType.ROLLBACK_SHA,
+
+        eop = self.registry.get_eop(bundle.intent.eop_id)
+        eop_action_ok = eop is not None and bundle.intent.action_type in eop.allowed_actions
+        eop_domain_ok = eop is not None and eop.fault_domain == bundle.fault_domain
+        eop_blast_ok = (
+            eop is not None
+            and bundle.intent.shed_pct <= eop.max_blast_radius_pct
+            and bundle.intent.estimated_load_shift_pct <= eop.max_blast_radius_pct
+            and not (
+                bundle.intent.replica_delta < 0
+                and target_node is not None
+                and (abs(bundle.intent.replica_delta) / max(1, target_node.replicas)) > eop.max_blast_radius_pct
+            )
         )
-        if is_mutating_restart and taint_ok and causal_ok and n1_res.passed and eop_action_ok:
-            latch_status = self.latch.record_mutating_attempt(
-                bundle.intent.target_id, current_sha, bundle.fault_domain.value, now_ts=now_ts
-            )
+        if eop is None:
+            reasons.append(f"eop_not_found:{bundle.intent.eop_id}")
         else:
-            latch_status = self.latch.check_status(
-                bundle.intent.target_id, current_sha, bundle.fault_domain.value, now_ts=now_ts
-            )
-        if latch_status.tripped:
-            reasons.append(f"erlang_latch_tripped:{latch_status.key}_escalate_defect_pr")
+            if not eop_action_ok:
+                reasons.append(f"eop_action_forbidden:{bundle.intent.action_type.value}_for_{eop.eop_id}")
+            if not eop_domain_ok:
+                reasons.append(f"eop_domain_mismatch:{bundle.fault_domain.value}_for_{eop.eop_id}")
+            if not eop_blast_ok:
+                reasons.append(f"eop_blast_radius_exceeded:{eop.eop_id}")
+        eop_policy_ok = eop_action_ok and eop_domain_ok and eop_blast_ok
 
         # 5. Native Dry-Run Check.
         dry_fn = dry_run_checker or _default_dry_run
         dry_ok, dry_msg = dry_fn(bundle.intent)
         if not dry_ok:
             reasons.append(f"dry_run_failed:{dry_msg}")
+
+        latch_domain = eop.fault_domain.value if eop is not None else bundle.fault_domain.value
+        is_mutating_restart = bundle.intent.action_type in (
+            ActionType.RESTART_SERVICE,
+            ActionType.ROLLBACK_SHA,
+        )
+        if (
+            is_mutating_restart
+            and taint_ok
+            and causal_ok
+            and grounding_score >= 1.0
+            and n1_res.passed
+            and eop_policy_ok
+            and dry_ok
+            and not (eop is not None and eop.requires_hitl)
+        ):
+            latch_status = self.latch.record_mutating_attempt(
+                bundle.intent.target_id, current_sha, latch_domain, now_ts=now_ts
+            )
+        else:
+            latch_status = self.latch.check_status(
+                bundle.intent.target_id, current_sha, latch_domain, now_ts=now_ts
+            )
+        if latch_status.tripped:
+            reasons.append(f"erlang_latch_tripped:{latch_status.key}_escalate_defect_pr")
 
         # Compute deterministic TRIVORA Sec 5.1 EvalScorecard.
         overall_eval = round(
@@ -163,7 +200,7 @@ class TrustedVerificationKernel:
         elif not n1_res.passed:
             status = VerdictStatus.REJECTED_N1
             approved, hitl = False, n1_res.stale_telemetry
-        elif not eop_action_ok or not dry_ok:
+        elif not eop_policy_ok or not dry_ok:
             status = VerdictStatus.REJECTED_DRY_RUN
             approved, hitl = False, True
         elif eop is not None and eop.requires_hitl:
@@ -173,12 +210,15 @@ class TrustedVerificationKernel:
             status = VerdictStatus.APPROVED_AUTO
             approved, hitl = True, False
 
+        verdict_id = f"vrd-{uuid.uuid4().hex[:12]}"
         ledger_entry = self.ledger.append_step(
             incident_id=bundle.incident_id,
             event_type="tvk_verification",
             cpb_payload=bundle.model_dump_json(),
             verdict_status=status.value,
         )
+        intent_sha256 = hashlib.sha256(bundle.intent.model_dump_json().encode("utf-8")).hexdigest()
+        self.ledger.bind_verdict(verdict_id, bundle.incident_id, intent_sha256, ledger_entry.entry_hmac)
 
         proof_card = [
             f"Diff/Action: {bundle.intent.action_type.value} on {bundle.intent.target_id} via {bundle.intent.eop_id} (SHA={bundle.intent.target_git_sha or current_sha})",
@@ -188,7 +228,7 @@ class TrustedVerificationKernel:
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         verdict = VerificationVerdict(
-            verdict_id=f"vrd-{uuid.uuid4().hex[:12]}",
+            verdict_id=verdict_id,
             incident_id=bundle.incident_id,
             status=status,
             approved_to_execute=approved,
@@ -205,10 +245,15 @@ class TrustedVerificationKernel:
         with self._idemp_lock:
             self._eval_history.append(eval_card)
             if idempotency_key:
-                self._idempotency_cache[idempotency_key] = verdict
+                self._idempotency_cache[idempotency_key] = (req_hash, verdict)
+                if len(self._idempotency_cache) > 1024:
+                    self._idempotency_cache.popitem(last=False)
 
         for hook in self.registry.eval_hooks():
-            hook.on_verdict(verdict, bundle)
+            try:
+                hook.on_verdict(verdict, bundle)
+            except Exception:
+                pass
 
         return verdict
 

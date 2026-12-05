@@ -1,0 +1,108 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinel-target-sandbox
+  namespace: sentinel-pcc
+  labels:
+    app: sentinel-target-sandbox
+    app.kubernetes.io/part-of: sentinel-pcc
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sentinel-target-sandbox
+  template:
+    metadata:
+      labels:
+        app: sentinel-target-sandbox
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002
+        runAsGroup: 10002
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: target-sandbox
+          image: ghcr.io/PROJECT_OWNER/sentinel-pcc-sandbox:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8010
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: PORT
+              value: "8010"
+            - name: SENTINEL_SANDBOX_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-pcc-secrets
+                  key: SENTINEL_SANDBOX_TOKEN
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+      volumes:
+        - name: tmp-dir
+          emptyDir:
+            sizeLimit: 32Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sentinel-target-sandbox
+  namespace: sentinel-pcc
+spec:
+  type: ClusterIP
+  selector:
+    app: sentinel-target-sandbox
+  ports:
+    - name: http
+      port: 8010
+      targetPort: http
+---
+# Strict out-of-band isolation: sandbox accepts traffic ONLY from controlplane pods and has zero egress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-strict-isolation
+  namespace: sentinel-pcc
+spec:
+  podSelector:
+    matchLabels:
+      app: sentinel-target-sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: sentinel-controlplane
+      ports:
+        - protocol: TCP
+          port: 8010
+  egress: []

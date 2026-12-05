@@ -32,9 +32,15 @@ def evaluate_n1_contingency(
     captured = snapshot.captured_at
     if captured.tzinfo is None:
         captured = captured.replace(tzinfo=timezone.utc)
-    age_sec = max(0.0, (now - captured).total_seconds())
+    raw_age = (now - captured).total_seconds()
+    age_sec = max(0.0, raw_age)
 
-    if age_sec > ttl_seconds:
+    if raw_age < -2.0 or raw_age > ttl_seconds:
+        reason = (
+            f"future_skew_fail_closed:skew_{-raw_age:.2f}s_exceeds_2.0s"
+            if raw_age < -2.0
+            else f"stale_telemetry_fail_closed:age_{age_sec:.2f}s_exceeds_ttl_{ttl_seconds:.1f}s"
+        )
         return N1CapacityResult(
             passed=False,
             stale_telemetry=True,
@@ -43,7 +49,7 @@ def evaluate_n1_contingency(
             min_post_action_headroom=0.0,
             projected_db_pool_ratio=1.0,
             bottleneck_service=intent.target_id,
-            reason=f"stale_telemetry_fail_closed:age_{age_sec:.2f}s_exceeds_ttl_{ttl_seconds:.1f}s",
+            reason=reason,
         )
 
     nodes_by_id: dict[str, ServiceNode] = {n.service_id: n for n in snapshot.nodes}
@@ -70,7 +76,12 @@ def evaluate_n1_contingency(
     else:
         surviving = effective_replicas
 
-    effective_load = max(0.05, target.cpu_util * target.replicas * (1.0 - intent.shed_pct))
+    effective_shed = (
+        intent.shed_pct
+        if intent.action_type in (ActionType.SHED_NONCRITICAL, ActionType.THROTTLE_POOL)
+        else 0.0
+    )
+    effective_load = max(0.05, target.cpu_util * target.replicas * (1.0 - effective_shed))
     if surviving == 0:
         surviving_headroom = -1.0
     else:
@@ -87,10 +98,13 @@ def evaluate_n1_contingency(
         ds = nodes_by_id.get(ds_id)
         if ds is None or ds.node_type not in ("database", "cache"):
             continue
-        # Restarting or scaling up creates reconnect surge proportional to load shift + replica burst.
-        reconnect_factor = 1.0 + (
-            0.25 if intent.action_type == ActionType.RESTART_SERVICE else 0.0
-        ) + (0.15 * max(0, intent.replica_delta)) + intent.estimated_load_shift_pct * 0.2
+        # Restarting, rolling back, or scaling up creates reconnect surge.
+        action_surge = (
+            0.25
+            if intent.action_type == ActionType.RESTART_SERVICE
+            else (0.15 if intent.action_type == ActionType.ROLLBACK_SHA else 0.0)
+        )
+        reconnect_factor = 1.0 + action_surge + (0.15 * max(0, intent.replica_delta)) + intent.estimated_load_shift_pct * 0.2
         projected_conns = ds.active_connections * reconnect_factor
         pool_ratio = projected_conns / (ds.max_connections * alpha)
         if pool_ratio > worst_db_ratio:

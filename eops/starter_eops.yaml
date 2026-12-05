@@ -1,0 +1,46 @@
+version: "1.0"
+standard: "EU DORA RTS (EU) 2024/1774 Art. 17"
+description: "Pre-certified Symptom-Based Emergency Operating Procedures for Sentinel-PCC"
+eops:
+  - eop_id: "EOP-OOM-CLAMP"
+    name: "Graceful Rolling Restart & Memory Clamp"
+    fault_domain: "oom_leak"
+    allowed_actions:
+      - "restart_service"
+      - "shed_noncritical"
+    max_blast_radius_pct: 0.25
+    requires_hitl: false
+    ci_verified_sha: "a1b2c3d4"
+    rollback_action: "scale_replicas"
+
+  - eop_id: "EOP-BAD-SHA-ROLLBACK"
+    name: "Signed N-1 Deployment Rollback"
+    fault_domain: "bad_deploy_sha"
+    allowed_actions:
+      - "rollback_sha"
+    max_blast_radius_pct: 0.50
+    requires_hitl: true
+    ci_verified_sha: "a1b2c3d4"
+    rollback_action: "rollback_sha"
+
+  - eop_id: "EOP-DB-POOL-THROTTLE"
+    name: "Downstream Connection Pool Shedding & Throttle"
+    fault_domain: "db_pool_saturation"
+    allowed_actions:
+      - "throttle_pool"
+      - "shed_noncritical"
+    max_blast_radius_pct: 0.30
+    requires_hitl: false
+    ci_verified_sha: "a1b2c3d4"
+    rollback_action: "scale_replicas"
+
+  - eop_id: "EOP-TRAFFIC-SCALE"
+    name: "Bounded Horizontal Replica Scale-Out"
+    fault_domain: "traffic_spike"
+    allowed_actions:
+      - "scale_replicas"
+      - "shed_noncritical"
+    max_blast_radius_pct: 0.25
+    requires_hitl: false
+    ci_verified_sha: "a1b2c3d4"
+    rollback_action: "scale_replicas"

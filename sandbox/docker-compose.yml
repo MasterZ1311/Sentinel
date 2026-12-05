@@ -1,0 +1,60 @@
+services:
+  target-sandbox:
+    image: python:3.13-slim
+    container_name: sentinel-target-sandbox
+    working_dir: /app
+    volumes:
+      - ..:/app:ro
+    environment:
+      SENTINEL_SANDBOX_TOKEN: ${SENTINEL_SANDBOX_TOKEN:-dev-sandbox-token}
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    command: >
+      sh -c "pip install --no-cache-dir fastapi uvicorn pydantic prometheus-client &&
+      uvicorn sandbox.target_app:app --host 0.0.0.0 --port 8010"
+    ports:
+      - "8010:8010"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health').read()",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: sentinel-sandbox-prometheus
+    profiles:
+      - monitoring
+    depends_on:
+      target-sandbox:
+        condition: service_healthy
+    configs:
+      - source: prometheus_config
+        target: /etc/prometheus/prometheus.yml
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    ports:
+      - "9090:9090"
+    restart: unless-stopped
+
+configs:
+  prometheus_config:
+    content: |
+      global:
+        scrape_interval: 5s
+        evaluation_interval: 5s
+
+      scrape_configs:
+        - job_name: "sentinel-target-sandbox"
+          metrics_path: /metrics
+          static_configs:
+            - targets: ["target-sandbox:8010"]

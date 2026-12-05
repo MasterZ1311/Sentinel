@@ -1,0 +1,68 @@
+# syntax=docker/dockerfile:1.7
+# Sentinel-PCC Control Plane + Built Vite Ops Dashboard (Layer 0, 2, 3, 4)
+# Multi-stage, non-root (UID 10001), read-only-rootfs compatible, zero baked-in secrets.
+
+FROM node:22-alpine AS dashboard-builder
+WORKDIR /dashboard
+COPY dashboard/package.json dashboard/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY dashboard/ ./
+RUN npm run build
+
+FROM python:3.13-slim AS python-builder
+WORKDIR /build
+COPY pyproject.toml ./
+RUN python -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/venv/bin/python -c "import tomllib, subprocess, sys; deps = tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--no-cache-dir', *deps])"
+
+FROM python:3.13-slim AS runtime
+LABEL org.opencontainers.image.title="sentinel-pcc-controlplane" \
+      org.opencontainers.image.description="Sentinel-PCC Zero-LLM TVK Airlock, PoEM Ledger, and Ops Dashboard" \
+      org.opencontainers.image.version="0.1.0"
+
+ARG UID=10001
+ARG GID=10001
+
+RUN groupadd -g ${GID} -r sentinel \
+    && useradd -u ${UID} -g ${GID} -r -s /sbin/nologin -d /app sentinel \
+    && mkdir -p /app /data \
+    && chown -R ${UID}:${GID} /app /data \
+    && chmod 0750 /data
+
+WORKDIR /app
+
+COPY --from=python-builder /opt/venv /opt/venv
+COPY --chown=${UID}:${GID} pyproject.toml ./
+COPY --chown=${UID}:${GID} sentinel_pcc/ ./sentinel_pcc/
+COPY --chown=${UID}:${GID} sandbox/ ./sandbox/
+COPY --chown=${UID}:${GID} eops/ ./eops/
+COPY --from=dashboard-builder --chown=${UID}:${GID} /dashboard/dist ./dashboard/dist
+
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONPATH="/app" \
+    PYTHONDONTWRITEBYTECODE="1" \
+    PYTHONUNBUFFERED="1" \
+    TMPDIR="/tmp" \
+    PORT="8000" \
+    SENTINEL_DASHBOARD_DIST="/app/dashboard/dist" \
+    SENTINEL_LEDGER_PATH="/data/poem_ledger.db" \
+    SENTINEL_LLM_PROVIDER="mock" \
+    SENTINEL_LLM_TIMEOUT_SEC="15.0" \
+    SENTINEL_LLM_MAX_RETRIES="2" \
+    SENTINEL_ACTUATOR_MODE="sandbox" \
+    SENTINEL_SANDBOX_MODE="memory" \
+    SENTINEL_N1_ALPHA="0.75" \
+    SENTINEL_TELEMETRY_TTL_SEC="10.0" \
+    SENTINEL_HOLD_WINDOW_SEC="30.0" \
+    SENTINEL_LATCH_MAX_R="3" \
+    SENTINEL_LATCH_WINDOW_SEC="300"
+
+VOLUME ["/data"]
+USER ${UID}:${GID}
+EXPOSE 8000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.getenv(\"PORT\", \"8000\")}/health', timeout=3).read()"
+
+CMD ["sh", "-c", "exec uvicorn sentinel_pcc.app:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]

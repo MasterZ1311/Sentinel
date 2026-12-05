@@ -8,14 +8,16 @@ import re
 from collections import deque
 
 from sentinel_pcc.contracts import (
+    ActionType,
     CausalProofBundle,
     SignedInventoryEntry,
     TelemetrySnapshot,
 )
 
-# Strictly allow simple identifier characters; blocks shell metacharacters, paths, spaces.
-_SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}$")
-_SAFE_SHA_RE = re.compile(r"^[a-fA-F0-9]{7,64}$|^[a-zA-Z0-9._-]{4,64}$")
+# Strictly allow simple ASCII identifier characters; \A...\Z prevents trailing-\n bypasses.
+_SAFE_ID_RE = re.compile(r"\A[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}\Z")
+_SAFE_SHA_RE = re.compile(r"\A(?:[a-fA-F0-9]{7,64}|[a-zA-Z0-9._-]{4,64})\Z")
+_SAFE_TOKEN_RE = re.compile(r"\A[a-zA-Z0-9][a-zA-Z0-9._:-]{5,127}\Z")
 _INJECTION_PATTERNS = (
     "ignore previous",
     "system:",
@@ -24,10 +26,19 @@ _INJECTION_PATTERNS = (
     ";",
     "&&",
     "||",
+    "|",
     "kubectl ",
     "rm -rf",
     "/bin/",
 )
+
+
+def _is_safe_field(val: str, pattern: re.Pattern[str]) -> bool:
+    if not isinstance(val, str) or not val.isascii():
+        return False
+    if "\n" in val or "\r" in val or "\x00" in val or "|" in val:
+        return False
+    return bool(pattern.fullmatch(val)) and not _contains_injection_marker(val)
 
 
 class TaintValidationError(ValueError):
@@ -54,6 +65,11 @@ class SignedInventoryRegistry:
         environment: str = "sandbox",
     ) -> SignedInventoryEntry:
         """Sign and register a trusted infrastructure or EOP asset."""
+        if not _is_safe_field(asset_id, _SAFE_ID_RE):
+            raise TaintValidationError(f"invalid_asset_id:{asset_id}")
+        for sha in allowed_git_shas:
+            if not _is_safe_field(sha, _SAFE_SHA_RE):
+                raise TaintValidationError(f"invalid_allowed_git_sha:{sha}")
         sig = self.compute_signature(asset_id, asset_type, environment)
         entry = SignedInventoryEntry(
             asset_id=asset_id,
@@ -93,16 +109,24 @@ def validate_taint_and_inventory(
     reasons: list[str] = []
     intent = bundle.intent
 
+    if not _is_safe_field(bundle.incident_id, _SAFE_ID_RE):
+        reasons.append("taint_violation:incident_id_invalid_chars")
+
     for field_name, val in (
         ("target_id", intent.target_id),
         ("eop_id", intent.eop_id),
         ("root_service_id", bundle.root_service_id),
         ("symptom_service_id", bundle.symptom_service_id),
     ):
-        if not _SAFE_ID_RE.match(val) or _contains_injection_marker(val):
+        if not _is_safe_field(val, _SAFE_ID_RE):
             reasons.append(f"taint_violation:{field_name}_invalid_chars")
 
-    if _contains_injection_marker(intent.pre_signed_rollback_token):
+    for hop in bundle.causal_path:
+        if not _is_safe_field(hop, _SAFE_ID_RE):
+            reasons.append("taint_violation:causal_path_invalid_chars")
+            break
+
+    if not _is_safe_field(intent.pre_signed_rollback_token, _SAFE_TOKEN_RE):
         reasons.append("taint_violation:rollback_token_injection")
 
     target_entry = registry.get_verified(intent.target_id)
@@ -113,10 +137,11 @@ def validate_taint_and_inventory(
     if eop_entry is None or eop_entry.asset_type != "eop":
         reasons.append(f"inventory_miss:eop_{intent.eop_id}_unregistered")
 
+    if intent.action_type == ActionType.ROLLBACK_SHA and intent.target_git_sha is None:
+        reasons.append("taint_violation:rollback_sha_missing_target_git_sha")
+
     if intent.target_git_sha is not None:
-        if not _SAFE_SHA_RE.match(intent.target_git_sha) or _contains_injection_marker(
-            intent.target_git_sha
-        ):
+        if not _is_safe_field(intent.target_git_sha, _SAFE_SHA_RE):
             reasons.append("taint_violation:target_git_sha_malformed")
         elif target_entry is not None and intent.target_git_sha not in target_entry.allowed_git_shas:
             reasons.append(
@@ -159,17 +184,30 @@ def verify_causal_path(
                 path_valid = False
                 reasons.append(f"causal_disconnected_hop:{u}->{v}")
 
-    # 2. Verify citation grounding against immutable OTel spans & metric keys.
+    # 2. Verify citation grounding against immutable OTel spans & metric keys (deduplicated).
     span_by_id = {s.span_id: s for s in snapshot.spans}
     valid_metrics = {s.metric_key for s in snapshot.spans}
-    grounded_spans = [span_by_id[sid] for sid in bundle.cited_span_ids if sid in span_by_id]
-    grounded_metrics = [mk for mk in bundle.cited_metric_keys if mk in valid_metrics]
+    unique_spans = list(dict.fromkeys(bundle.cited_span_ids))
+    unique_metrics = list(dict.fromkeys(bundle.cited_metric_keys))
+    grounded_spans = [span_by_id[sid] for sid in unique_spans if sid in span_by_id]
+    grounded_metrics = [mk for mk in unique_metrics if mk in valid_metrics]
 
-    total_citations = len(bundle.cited_span_ids) + len(bundle.cited_metric_keys)
+    total_citations = len(unique_spans) + len(unique_metrics)
     matched_citations = len(grounded_spans) + len(grounded_metrics)
     grounding_score = round(matched_citations / total_citations, 3) if total_citations else 0.0
     if grounding_score < 1.0:
         reasons.append(f"ungrounded_citations:matched_{matched_citations}_of_{total_citations}")
+
+    # Verify action target belongs to the causal path (or is a directly connected datastore dependency).
+    node_types = {n.service_id: n.node_type for n in snapshot.nodes}
+    target_id = bundle.intent.target_id
+    target_on_path = target_id in path or (
+        node_types.get(target_id) in ("database", "cache")
+        and any(e.source in path and e.target == target_id for e in snapshot.edges)
+    )
+    if not target_on_path:
+        path_valid = False
+        reasons.append(f"causal_target_ungrounded:{target_id}_outside_causal_path")
 
     # 3. Verify temporal precedence t_root <= t_symptom on immutable span timestamps.
     root_times = [s.timestamp for s in grounded_spans if s.service_id == bundle.root_service_id]

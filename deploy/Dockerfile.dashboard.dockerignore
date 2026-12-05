@@ -1,0 +1,20 @@
+# BuildKit context exclusions for deploy/Dockerfile.dashboard
+.git
+.github
+.pytest_cache
+.venv
+venv
+__pycache__
+data/
+docs/
+eops/
+experiments/
+prompts/
+sandbox/
+scripts/
+sentinel_pcc/
+tests/
+dashboard/node_modules
+dashboard/dist
+*.pdf
+*.md

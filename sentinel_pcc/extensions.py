@@ -121,9 +121,9 @@ def build_default_registry(inventory: SignedInventoryRegistry) -> ExtensionRegis
         reg.register_eop(eop)
         inventory.register(eop.eop_id, "eop", [eop.ci_verified_sha], "sandbox")
 
-    # Seed default 3-tier demo service inventory entries.
+    # Seed default 3-tier demo service inventory entries (never whitelist bad SHAs).
     inventory.register("api-gateway", "service", ["a1b2c3d4", "b2c3d4e5"], "sandbox")
-    inventory.register("orders-service", "service", ["a1b2c3d4", "bad99999"], "sandbox")
+    inventory.register("orders-service", "service", ["a1b2c3d4", "b2c3d4e5"], "sandbox")
     inventory.register("orders-db", "database", ["pg16-stable"], "sandbox")
     inventory.register("session-cache", "cache", ["redis7-stable"], "sandbox")
 

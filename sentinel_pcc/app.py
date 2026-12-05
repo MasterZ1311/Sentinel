@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import os
 from dataclasses import dataclass
 
@@ -18,8 +19,28 @@ from sentinel_pcc.contracts import (
 from sentinel_pcc.extensions import ExtensionRegistry, build_default_registry
 from sentinel_pcc.latch import ErlangRecurrenceLatch
 from sentinel_pcc.ledger import PoEMLedger
-from sentinel_pcc.taint import SignedInventoryRegistry
+from sentinel_pcc.taint import SignedInventoryRegistry, TaintValidationError
 from sentinel_pcc.tvk import TrustedVerificationKernel
+
+_DEV_HMAC_DEFAULT = "dev-local-change-in-prod-32bytes"
+_DEV_CP_TOKEN_DEFAULT = "dev-control-plane-token"
+
+
+def resolve_control_plane_token() -> str:
+    """Resolve control plane auth token, failing closed if missing/default in prod."""
+    env = os.getenv("SENTINEL_ENV", "sandbox").lower()
+    token = os.getenv("SENTINEL_CONTROL_PLANE_TOKEN", _DEV_CP_TOKEN_DEFAULT)
+    if env == "prod" and (not token or token == _DEV_CP_TOKEN_DEFAULT):
+        raise RuntimeError("SENTINEL_CONTROL_PLANE_TOKEN must be set explicitly in prod")
+    return token
+
+
+def verify_control_plane_token(provided: str | None) -> bool:
+    """Constant-time check for X-Control-Plane-Token header."""
+    if not provided:
+        return False
+    expected = resolve_control_plane_token()
+    return hmac.compare_digest(provided, expected)
 
 
 @dataclass
@@ -47,7 +68,9 @@ def build_kernel_state(
     ledger_path: str | None = None,
 ) -> KernelState:
     """Initialize wired Layer 0 Base Solution dependencies."""
-    secret = hmac_secret or os.getenv("SENTINEL_HMAC_SECRET", "dev-local-change-in-prod-32bytes")
+    secret = hmac_secret or os.getenv("SENTINEL_HMAC_SECRET", _DEV_HMAC_DEFAULT)
+    if os.getenv("SENTINEL_ENV", "sandbox").lower() == "prod" and secret == _DEV_HMAC_DEFAULT:
+        raise RuntimeError("SENTINEL_HMAC_SECRET must be set explicitly in prod")
     db_path = ledger_path or os.getenv("SENTINEL_LEDGER_PATH", ":memory:")
     alpha = float(os.getenv("SENTINEL_N1_ALPHA", "0.75"))
     ttl = float(os.getenv("SENTINEL_TELEMETRY_TTL_SEC", "10.0"))
@@ -94,17 +117,27 @@ def create_app(state: KernelState | None = None) -> FastAPI:
         return ks.inventory.list_entries()
 
     @app.post("/api/v1/inventory", response_model=SignedInventoryEntry)
-    def register_inventory(req: RegisterInventoryRequest) -> SignedInventoryEntry:
+    def register_inventory(
+        req: RegisterInventoryRequest,
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> SignedInventoryEntry:
+        if not verify_control_plane_token(x_control_plane_token):
+            raise HTTPException(status_code=401, detail="invalid or missing X-Control-Plane-Token")
         if req.asset_type not in ("service", "deployment", "database", "cache", "eop"):
             raise HTTPException(status_code=400, detail="invalid asset_type")
         if req.environment not in ("sandbox", "staging", "prod"):
             raise HTTPException(status_code=400, detail="invalid environment")
-        return ks.inventory.register(
-            asset_id=req.asset_id,
-            asset_type=req.asset_type,
-            allowed_git_shas=req.allowed_git_shas,
-            environment=req.environment,
-        )
+        if ks.inventory.get_verified(req.asset_id) is not None:
+            raise HTTPException(status_code=409, detail="asset already registered; overwrite forbidden")
+        try:
+            return ks.inventory.register(
+                asset_id=req.asset_id,
+                asset_type=req.asset_type,
+                allowed_git_shas=req.allowed_git_shas,
+                environment=req.environment,
+            )
+        except (TaintValidationError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/v1/eops", response_model=list[SymptomEOP])
     def list_eops() -> list[SymptomEOP]:
@@ -115,11 +148,14 @@ def create_app(state: KernelState | None = None) -> FastAPI:
         req: VerificationRequest,
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ) -> VerificationVerdict:
-        return ks.tvk.verify(
-            bundle=req.bundle,
-            snapshot=req.snapshot,
-            idempotency_key=idempotency_key,
-        )
+        try:
+            return ks.tvk.verify(
+                bundle=req.bundle,
+                snapshot=req.snapshot,
+                idempotency_key=idempotency_key,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/v1/ledger", response_model=list[PoEMLedgerEntry])
     def get_ledger(incident_id: str | None = None) -> list[PoEMLedgerEntry]:
@@ -138,6 +174,9 @@ def create_app(state: KernelState | None = None) -> FastAPI:
     def get_extensions() -> dict[str, list[str]]:
         return ks.registry.summary()
 
+    from sentinel_pcc.wiring import wire_control_plane
+
+    wire_control_plane(app, ks)
     return app
 
 

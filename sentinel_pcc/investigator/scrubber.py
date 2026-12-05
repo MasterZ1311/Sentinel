@@ -1,0 +1,124 @@
+"""Boundary PII and secret scrubber for outbound GenAI telemetry prompts."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+# Order matters: JWTs and Bearer tokens run before generic patterns; IPv4 runs before CC.
+_JWT_RE = re.compile(
+    r"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]{2,})?\b"
+)
+_BEARER_RE = re.compile(
+    r"(?i)\b(?:Bearer|Basic|Token)\s+(?!\[REDACTED)[A-Za-z0-9\-._~+/]+=*"
+)
+_SECRET_KV_RE = re.compile(
+    r"(?i)\b(?:secret|api_key|apikey|access_token|password)\s*[=:]\s*(?!\[REDACTED)[^\s,;\"']{6,}"
+)
+_API_KEY_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
+    (
+        "api_key_sk",
+        re.compile(r"\bsk(?:-[A-Za-z0-9_-]{8,}|_(?:live|test)_[A-Za-z0-9]{8,})\b"),
+        "[REDACTED_API_KEY]",
+    ),
+    (
+        "api_key_aiza",
+        re.compile(r"\bAIza[0-9A-Za-z_-]{8,}\b"),
+        "[REDACTED_API_KEY]",
+    ),
+    (
+        "api_key_github",
+        re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{8,}\b|\bgithub_pat_[A-Za-z0-9_]{12,}\b"),
+        "[REDACTED_API_KEY]",
+    ),
+    (
+        "api_key_aws",
+        re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{8,}\b"),
+        "[REDACTED_API_KEY]",
+    ),
+    (
+        "api_key_slack",
+        re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+        "[REDACTED_API_KEY]",
+    ),
+)
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_IPV4_RE = re.compile(
+    r"(?<!\d)(?<!\d\.)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}"
+    r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?!\.\d)(?!\d)"
+)
+_IPV6_RE = re.compile(
+    r"(?<![A-Za-z0-9:])(?:"
+    r"(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}"
+    r"|(?:[0-9a-fA-F]{1,4}:){1,7}:"
+    r"|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}"
+    r"|::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}"
+    r"|2001:db8:[0-9a-fA-F:]*"
+    r")(?![A-Za-z0-9:])"
+)
+_CREDIT_CARD_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])(?<!\d\.)(?:"
+    r"\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{1,7}"
+    r"|\d{4}[ -]\d{6}[ -]\d{5}"
+    r"|2(?:22[1-9]|2[3-9]\d|[3-6]\d{2}|7[01]\d|720)\d{12}"
+    r"|(?:3\d|4\d|5[1-5]|6(?:011|5))\d{11,17}"
+    r")(?!\.\d)(?![A-Za-z0-9_-])"
+)
+
+
+@dataclass(frozen=True)
+class ScrubResult:
+    """Deterministic scrubbing outcome retaining count and category metadata."""
+
+    scrubbed_text: str
+    redaction_count: int = 0
+    redacted_categories: dict[str, int] = field(default_factory=dict)
+
+
+def scrub_text(text: str) -> ScrubResult:
+    """Redact PII and secrets from text while preserving opaque operational identifiers.
+
+    Strips emails, Bearer/JWT tokens (``eyJ...``), API keys (``sk-...``, ``AIza...``,
+    ``ghp_...``, ``AKIA...``), customer IPv4 addresses, and credit-card numbers while
+    preserving ``service_id``, ``span_id``, ``metric_key``, and ``git_sha`` values.
+    """
+    if not text:
+        return ScrubResult(scrubbed_text=text, redaction_count=0, redacted_categories={})
+
+    current = text
+    total = 0
+    categories: dict[str, int] = {}
+
+    def _apply(category: str, pattern: re.Pattern[str], replacement: str) -> None:
+        nonlocal current, total
+        current, count = pattern.subn(replacement, current)
+        if count > 0:
+            total += count
+            categories[category] = categories.get(category, 0) + count
+
+    _apply("jwt", _JWT_RE, "[REDACTED_JWT]")
+    _apply("bearer_token", _BEARER_RE, "Bearer [REDACTED_TOKEN]")
+    _apply("secret_kv", _SECRET_KV_RE, "[REDACTED_SECRET]")
+    for cat, pattern, repl in _API_KEY_PATTERNS:
+        _apply(cat, pattern, repl)
+    _apply("email", _EMAIL_RE, "[REDACTED_EMAIL]")
+    _apply("ipv4", _IPV4_RE, "[REDACTED_IP]")
+    _apply("ipv6", _IPV6_RE, "[REDACTED_IP]")
+    _apply("credit_card", _CREDIT_CARD_RE, "[REDACTED_CC]")
+
+    return ScrubResult(
+        scrubbed_text=current,
+        redaction_count=total,
+        redacted_categories=categories,
+    )
+
+
+def scrub_alerts(alerts: list[str]) -> tuple[list[str], int]:
+    """Scrub a list of alert/log strings before outbound GenAI calls."""
+    scrubbed: list[str] = []
+    total_redactions = 0
+    for alert in alerts:
+        res = scrub_text(alert)
+        scrubbed.append(res.scrubbed_text)
+        total_redactions += res.redaction_count
+    return scrubbed, total_redactions

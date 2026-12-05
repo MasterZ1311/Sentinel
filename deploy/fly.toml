@@ -1,0 +1,58 @@
+# Fly.io Deployment Manifest for Sentinel-PCC Control Plane + Built Dashboard SPA
+# Deploy from repository root:
+#   fly apps create sentinel-pcc-controlplane
+#   fly volumes create sentinel_data --region iad --size 1 --app sentinel-pcc-controlplane
+#   fly secrets set -a sentinel-pcc-controlplane \
+#     SENTINEL_HMAC_SECRET="$(openssl rand -hex 32)" \
+#     SENTINEL_CONTROL_PLANE_TOKEN="$(openssl rand -hex 32)" \
+#     SENTINEL_SANDBOX_TOKEN="$(openssl rand -hex 32)"
+#   fly deploy -c deploy/fly.toml .
+
+app = "sentinel-pcc-controlplane"
+primary_region = "iad"
+
+[build]
+  dockerfile = "deploy/Dockerfile.controlplane"
+
+[env]
+  PORT = "8000"
+  SENTINEL_ENV = "prod"
+  SENTINEL_LEDGER_PATH = "/data/poem_ledger.db"
+  SENTINEL_DASHBOARD_DIST = "/app/dashboard/dist"
+  SENTINEL_LLM_PROVIDER = "mock"
+  SENTINEL_LLM_TIMEOUT_SEC = "15.0"
+  SENTINEL_LLM_MAX_RETRIES = "2"
+  SENTINEL_ACTUATOR_MODE = "sandbox"
+  # Set to "http" and deploy deploy/fly.sandbox.toml for separate-VM out-of-band sandbox isolation;
+  # keep "memory" for single-app Tier 0 ($0-$5/mo) deployment.
+  SENTINEL_SANDBOX_MODE = "memory"
+  SENTINEL_TARGET_BASE_URL = "http://sentinel-pcc-sandbox.internal:8010"
+  SENTINEL_N1_ALPHA = "0.75"
+  SENTINEL_TELEMETRY_TTL_SEC = "10.0"
+  SENTINEL_HOLD_WINDOW_SEC = "30.0"
+  SENTINEL_LATCH_MAX_R = "3"
+  SENTINEL_LATCH_WINDOW_SEC = "300"
+
+[[mounts]]
+  source = "sentinel_data"
+  destination = "/data"
+  initial_size = "1gb"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "15s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
