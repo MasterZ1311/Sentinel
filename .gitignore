@@ -1,0 +1,35 @@
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Environment & secrets (keep .env.example)
+.env
+.env.local
+.env.*.local
+
+# Local runtime state & SQLite PoEM ledger files
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.jsonl
+
+# Node / Ops Dashboard (Wave 1+)
+node_modules/
+dashboard/dist/
+npm-debug.log*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
