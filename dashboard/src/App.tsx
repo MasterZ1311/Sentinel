@@ -413,16 +413,16 @@ export function App() {
           </div>
         </div>
 
-        {/* Panel 4 & Panel 5: §5.1 AI Eval Scorecard + PoEM Tamper-Evident Timeline */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-5">
+        {/* Panel 4 & Panel 5: Verification Eval Scorecard + PoEM Tamper-Evident Timeline */}
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+          <div className="xl:col-span-4">
             <EvalScorecardPanel
               evalSummary={state.evalSummary}
               selectedIncident={selectedIncident}
               eops={state.eops}
             />
           </div>
-          <div className="lg:col-span-7">
+          <div className="xl:col-span-8">
             <PoemLedgerPanel
               entries={state.ledger}
               verifyResult={state.ledgerVerify}

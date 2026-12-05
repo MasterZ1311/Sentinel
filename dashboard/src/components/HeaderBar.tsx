@@ -195,55 +195,61 @@ export function HeaderBar({
           </button>
 
           {/* Session-Scoped Operator Token */}
-          <label
-            title={
-              hasToken
-                ? "X-Control-Plane-Token stored in sessionStorage for authenticated requests"
-                : "Enter X-Control-Plane-Token (from SENTINEL_CONTROL_PLANE_TOKEN) to authorize control actions"
-            }
-            className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2 text-xs ${
-              isLive && !hasToken
-                ? "border-amber-500/45 bg-amber-500/10 text-amber-200"
-                : "border-[#1E2634] bg-[#10151E] text-slate-300"
-            }`}
+          <form
+            onSubmit={(e) => e.preventDefault()}
+            className="inline-flex"
           >
-            <KeyRound
-              className={`h-3.5 w-3.5 shrink-0 ${
-                hasToken ? "text-emerald-400" : "text-amber-400"
-              }`}
-            />
-            <input
-              type={showToken ? "text" : "password"}
-              value={controlPlaneToken}
-              onChange={(e) => onChangeControlPlaneToken(e.target.value)}
-              aria-label="X-Control-Plane-Token"
-              placeholder={isLive ? "Paste CP token..." : "Operator token"}
-              className="w-24 bg-transparent font-mono text-xs text-slate-100 placeholder:text-slate-400 focus:outline-none sm:w-28"
-            />
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                setShowToken((prev) => !prev);
-              }}
-              aria-label={showToken ? "Hide operator token" : "Show operator token"}
-              title={showToken ? "Hide token" : "Reveal token"}
-              className="text-slate-400 transition-colors duration-150 hover:text-slate-200"
-            >
-              {showToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            </button>
-            <span
-              className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-medium ${
+            <label
+              title={
                 hasToken
-                  ? "bg-emerald-500/15 text-emerald-300"
-                  : isLive
-                  ? "bg-amber-500/20 text-amber-300"
-                  : "bg-[#161D29] text-slate-400"
+                  ? "X-Control-Plane-Token stored in sessionStorage for authenticated requests"
+                  : "Enter X-Control-Plane-Token (from SENTINEL_CONTROL_PLANE_TOKEN) to authorize control actions"
+              }
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2 text-xs ${
+                isLive && !hasToken
+                  ? "border-amber-500/45 bg-amber-500/10 text-amber-200"
+                  : "border-[#1E2634] bg-[#10151E] text-slate-300"
               }`}
             >
-              {hasToken ? "Ready" : isLive ? "Needed" : "Optional"}
-            </span>
-          </label>
+              <KeyRound
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  hasToken ? "text-emerald-400" : "text-amber-400"
+                }`}
+              />
+              <input
+                type={showToken ? "text" : "password"}
+                value={controlPlaneToken}
+                onChange={(e) => onChangeControlPlaneToken(e.target.value)}
+                aria-label="X-Control-Plane-Token"
+                autoComplete="off"
+                placeholder={isLive ? "CP token" : "Token"}
+                className="w-20 min-w-0 bg-transparent font-mono text-xs text-slate-100 placeholder:text-slate-400 focus:outline-none sm:w-24"
+              />
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setShowToken((prev) => !prev);
+                }}
+                aria-label={showToken ? "Hide operator token" : "Show operator token"}
+                title={showToken ? "Hide token" : "Reveal token"}
+                className="shrink-0 text-slate-400 transition-colors duration-150 hover:text-slate-200"
+              >
+                {showToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+              <span
+                className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] font-medium ${
+                  hasToken
+                    ? "bg-emerald-500/15 text-emerald-300"
+                    : isLive
+                    ? "bg-amber-500/20 text-amber-300"
+                    : "bg-[#161D29] text-slate-400"
+                }`}
+              >
+                {hasToken ? "Ready" : isLive ? "Needed" : "Optional"}
+              </span>
+            </label>
+          </form>
 
           {/* Manual Refresh */}
           <button
