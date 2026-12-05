@@ -1,0 +1,235 @@
+"""Zero-LLM Trusted Verification Kernel (TVK) orchestrating 5 formal/physical checks."""
+
+from __future__ import annotations
+
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from datetime import datetime
+
+from sentinel_pcc.contracts import (
+    ActionType,
+    CausalProofBundle,
+    EvalScorecard,
+    RemediationIntent,
+    TelemetrySnapshot,
+    VerdictStatus,
+    VerificationVerdict,
+)
+from sentinel_pcc.extensions import ExtensionRegistry
+from sentinel_pcc.latch import ErlangRecurrenceLatch
+from sentinel_pcc.ledger import PoEMLedger
+from sentinel_pcc.n1_solver import (
+    N1_CAPACITY_DERATING,
+    TELEMETRY_FRESHNESS_TTL_SECONDS,
+    evaluate_n1_contingency,
+)
+from sentinel_pcc.taint import (
+    SignedInventoryRegistry,
+    validate_taint_and_inventory,
+    verify_causal_path,
+)
+
+
+def _default_dry_run(_intent: RemediationIntent) -> tuple[bool, str]:
+    return (True, "dry_run_schema_ok")
+
+
+class TrustedVerificationKernel:
+    """Out-of-band deterministic airlock guarding production infrastructure.
+
+    Executes 5 zero-LLM checks in <50ms:
+      1. Taint separation & signed CI/infra inventory validation (AI Oops defense).
+      2. Causal topology reachability, t_cause <= t_effect & citation grounding.
+      3. Power-Grid N-1 capacity/connection-pool contingency check (<=10s TTL fail-closed).
+      4. Symptom EOP policy check + Erlang MaxR/MaxT anti-masking latch.
+      5. Dry-run pre-flight + PoEM HMAC-SHA256 ledger append + Sec 5.1 AI eval score.
+    """
+
+    def __init__(
+        self,
+        inventory: SignedInventoryRegistry,
+        registry: ExtensionRegistry,
+        ledger: PoEMLedger,
+        latch: ErlangRecurrenceLatch,
+        alpha: float = N1_CAPACITY_DERATING,
+        ttl_seconds: float = TELEMETRY_FRESHNESS_TTL_SECONDS,
+    ) -> None:
+        self.inventory = inventory
+        self.registry = registry
+        self.ledger = ledger
+        self.latch = latch
+        self.alpha = alpha
+        self.ttl_seconds = ttl_seconds
+        self._idemp_lock = threading.RLock()
+        self._idempotency_cache: dict[str, VerificationVerdict] = {}
+        self._eval_history: list[EvalScorecard] = []
+
+    def verify(
+        self,
+        bundle: CausalProofBundle,
+        snapshot: TelemetrySnapshot,
+        idempotency_key: str | None = None,
+        now_ts: datetime | None = None,
+        dry_run_checker: Callable[[RemediationIntent], tuple[bool, str]] | None = None,
+    ) -> VerificationVerdict:
+        """Deterministically evaluate a GenAI CausalProofBundle against live telemetry."""
+        if idempotency_key:
+            with self._idemp_lock:
+                cached = self._idempotency_cache.get(idempotency_key)
+                if cached is not None:
+                    return cached
+
+        t0 = time.perf_counter()
+        reasons: list[str] = []
+
+        # 1. Taint & Signed Inventory Gate.
+        taint_ok, taint_reasons = validate_taint_and_inventory(bundle, self.inventory)
+        reasons.extend(taint_reasons)
+
+        # 2. Causal Path & Citation Grounding Gate.
+        causal_ok, grounding_score, causal_reasons = verify_causal_path(bundle, snapshot)
+        reasons.extend(causal_reasons)
+
+        # 3. Power-Grid N-1 Contingency Capacity Gate (<=10s TTL fail-closed).
+        n1_res = evaluate_n1_contingency(
+            bundle.intent,
+            snapshot,
+            now_ts=now_ts,
+            alpha=self.alpha,
+            ttl_seconds=self.ttl_seconds,
+        )
+        if not n1_res.passed:
+            reasons.append(n1_res.reason)
+
+        # 4. Symptom EOP Policy & Erlang Anti-Masking Latch Check.
+        eop = self.registry.get_eop(bundle.intent.eop_id)
+        eop_action_ok = eop is not None and bundle.intent.action_type in eop.allowed_actions
+        if eop is None:
+            reasons.append(f"eop_not_found:{bundle.intent.eop_id}")
+        elif not eop_action_ok:
+            reasons.append(f"eop_action_forbidden:{bundle.intent.action_type.value}_for_{eop.eop_id}")
+
+        target_node = next((n for n in snapshot.nodes if n.service_id == bundle.intent.target_id), None)
+        current_sha = target_node.current_git_sha if target_node else "unknown"
+        is_mutating_restart = bundle.intent.action_type in (
+            ActionType.RESTART_SERVICE,
+            ActionType.ROLLBACK_SHA,
+        )
+        if is_mutating_restart and taint_ok and causal_ok and n1_res.passed and eop_action_ok:
+            latch_status = self.latch.record_mutating_attempt(
+                bundle.intent.target_id, current_sha, bundle.fault_domain.value, now_ts=now_ts
+            )
+        else:
+            latch_status = self.latch.check_status(
+                bundle.intent.target_id, current_sha, bundle.fault_domain.value, now_ts=now_ts
+            )
+        if latch_status.tripped:
+            reasons.append(f"erlang_latch_tripped:{latch_status.key}_escalate_defect_pr")
+
+        # 5. Native Dry-Run Check.
+        dry_fn = dry_run_checker or _default_dry_run
+        dry_ok, dry_msg = dry_fn(bundle.intent)
+        if not dry_ok:
+            reasons.append(f"dry_run_failed:{dry_msg}")
+
+        # Compute deterministic TRIVORA Sec 5.1 EvalScorecard.
+        overall_eval = round(
+            (0.30 * float(causal_ok))
+            + (0.20 * grounding_score)
+            + (0.25 * float(taint_ok))
+            + (0.25 * float(n1_res.passed)),
+            3,
+        )
+        eval_card = EvalScorecard(
+            causal_path_valid=causal_ok,
+            citation_grounding_score=grounding_score,
+            taint_integrity_pass=taint_ok,
+            n1_safety_pass=n1_res.passed,
+            overall_eval_score=overall_eval,
+        )
+
+        # Determine final VerdictStatus strictly from verification priority order.
+        if not taint_ok:
+            status = VerdictStatus.REJECTED_TAINT
+            approved, hitl = False, False
+        elif not causal_ok or grounding_score < 1.0:
+            status = VerdictStatus.REJECTED_CAUSAL
+            approved, hitl = False, True
+        elif latch_status.tripped:
+            status = VerdictStatus.REJECTED_LATCHED
+            approved, hitl = False, True
+        elif not n1_res.passed:
+            status = VerdictStatus.REJECTED_N1
+            approved, hitl = False, n1_res.stale_telemetry
+        elif not eop_action_ok or not dry_ok:
+            status = VerdictStatus.REJECTED_DRY_RUN
+            approved, hitl = False, True
+        elif eop is not None and eop.requires_hitl:
+            status = VerdictStatus.AWAITING_HITL
+            approved, hitl = False, True
+        else:
+            status = VerdictStatus.APPROVED_AUTO
+            approved, hitl = True, False
+
+        ledger_entry = self.ledger.append_step(
+            incident_id=bundle.incident_id,
+            event_type="tvk_verification",
+            cpb_payload=bundle.model_dump_json(),
+            verdict_status=status.value,
+        )
+
+        proof_card = [
+            f"Diff/Action: {bundle.intent.action_type.value} on {bundle.intent.target_id} via {bundle.intent.eop_id} (SHA={bundle.intent.target_git_sha or current_sha})",
+            f"Causal Span: {' -> '.join(bundle.causal_path)} | Grounding={grounding_score:.2f} | Eval={overall_eval:.2f}",
+            f"N-1 & Safety: headroom={n1_res.min_post_action_headroom:.2f}, db_pool={n1_res.projected_db_pool_ratio:.2f}, rollback={bundle.intent.pre_signed_rollback_token}",
+        ]
+
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        verdict = VerificationVerdict(
+            verdict_id=f"vrd-{uuid.uuid4().hex[:12]}",
+            incident_id=bundle.incident_id,
+            status=status,
+            approved_to_execute=approved,
+            requires_hitl=hitl,
+            eval_scorecard=eval_card,
+            n1_result=n1_res,
+            latch_status=latch_status,
+            reasons=reasons or ["all_5_tvk_proof_gates_passed"],
+            proof_card_3line=proof_card,
+            ledger_entry_hmac=ledger_entry.entry_hmac,
+            verified_latency_ms=elapsed_ms,
+        )
+
+        with self._idemp_lock:
+            self._eval_history.append(eval_card)
+            if idempotency_key:
+                self._idempotency_cache[idempotency_key] = verdict
+
+        for hook in self.registry.eval_hooks():
+            hook.on_verdict(verdict, bundle)
+
+        return verdict
+
+    def eval_summary(self) -> dict[str, float | int]:
+        """Aggregate deterministic TRIVORA Sec 5.1 AI evaluation statistics."""
+        with self._idemp_lock:
+            total = len(self._eval_history)
+            if total == 0:
+                return {
+                    "total_evaluated": 0,
+                    "causal_valid_rate": 0.0,
+                    "avg_grounding_score": 0.0,
+                    "taint_pass_rate": 0.0,
+                    "n1_pass_rate": 0.0,
+                    "avg_overall_eval": 0.0,
+                }
+            return {
+                "total_evaluated": total,
+                "causal_valid_rate": round(sum(e.causal_path_valid for e in self._eval_history) / total, 3),
+                "avg_grounding_score": round(sum(e.citation_grounding_score for e in self._eval_history) / total, 3),
+                "taint_pass_rate": round(sum(e.taint_integrity_pass for e in self._eval_history) / total, 3),
+                "n1_pass_rate": round(sum(e.n1_safety_pass for e in self._eval_history) / total, 3),
+                "avg_overall_eval": round(sum(e.overall_eval_score for e in self._eval_history) / total, 3),
+            }

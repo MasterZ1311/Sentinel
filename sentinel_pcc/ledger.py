@@ -1,0 +1,169 @@
+"""Tamper-evident Proof-of-Execution Memory (PoEM) HMAC-SHA256 ledger."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import sqlite3
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sentinel_pcc.contracts import PoEMLedgerEntry
+
+GENESIS_HMAC = "0" * 64
+
+
+class PoEMLedger:
+    """Append-only SQLite ledger chaining trusted kernel receipts via HMAC-SHA256.
+
+    Prevents FARMA forged-reasoning attacks (arXiv:2608.16032) by ensuring
+    safety steps are verified cryptographically from trusted kernel code rather
+    than mutable LLM text memory.
+    """
+
+    def __init__(self, db_path: str | Path, hmac_secret: str) -> None:
+        self._secret = hmac_secret.encode("utf-8")
+        self._lock = threading.RLock()
+        db_str = str(db_path)
+        if db_str != ":memory:":
+            Path(db_str).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(db_str, check_same_thread=False)
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS poem_ledger (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp TEXT NOT NULL,
+                    incident_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    cpb_hash TEXT NOT NULL,
+                    verdict_status TEXT NOT NULL,
+                    prev_hmac TEXT NOT NULL,
+                    entry_hmac TEXT NOT NULL
+                )
+                """
+            )
+            self._conn.commit()
+
+    def _compute_hmac(
+        self,
+        seq: int,
+        timestamp_iso: str,
+        incident_id: str,
+        event_type: str,
+        cpb_hash: str,
+        verdict_status: str,
+        prev_hmac: str,
+    ) -> str:
+        payload = (
+            f"{seq}|{timestamp_iso}|{incident_id}|{event_type}|"
+            f"{cpb_hash}|{verdict_status}|{prev_hmac}"
+        ).encode("utf-8")
+        return hmac.new(self._secret, payload, hashlib.sha256).hexdigest()
+
+    def append_step(
+        self,
+        incident_id: str,
+        event_type: str,
+        cpb_payload: str,
+        verdict_status: str,
+    ) -> PoEMLedgerEntry:
+        """Append a cryptographically chained execution receipt."""
+        cpb_hash = hashlib.sha256(cpb_payload.encode("utf-8")).hexdigest()
+        ts = datetime.now(timezone.utc)
+        ts_iso = ts.isoformat()
+
+        with self._lock:
+            cur = self._conn.execute(
+                "SELECT seq, entry_hmac FROM poem_ledger ORDER BY seq DESC LIMIT 1"
+            )
+            row = cur.fetchone()
+            next_seq = (row[0] + 1) if row else 1
+            prev_hmac = row[1] if row else GENESIS_HMAC
+            entry_hmac = self._compute_hmac(
+                next_seq, ts_iso, incident_id, event_type, cpb_hash, verdict_status, prev_hmac
+            )
+            self._conn.execute(
+                """
+                INSERT INTO poem_ledger (
+                    seq, timestamp, incident_id, event_type, cpb_hash,
+                    verdict_status, prev_hmac, entry_hmac
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (next_seq, ts_iso, incident_id, event_type, cpb_hash, verdict_status, prev_hmac, entry_hmac),
+            )
+            self._conn.commit()
+
+        return PoEMLedgerEntry(
+            seq=next_seq,
+            timestamp=ts,
+            incident_id=incident_id,
+            event_type=event_type,
+            cpb_hash=cpb_hash,
+            verdict_status=verdict_status,
+            prev_hmac=prev_hmac,
+            entry_hmac=entry_hmac,
+        )
+
+    def list_entries(self, incident_id: str | None = None) -> list[PoEMLedgerEntry]:
+        """Retrieve ledger entries chronologically, optionally filtered by incident."""
+        with self._lock:
+            if incident_id:
+                cur = self._conn.execute(
+                    "SELECT seq, timestamp, incident_id, event_type, cpb_hash, verdict_status, prev_hmac, entry_hmac "
+                    "FROM poem_ledger WHERE incident_id = ? ORDER BY seq ASC",
+                    (incident_id,),
+                )
+            else:
+                cur = self._conn.execute(
+                    "SELECT seq, timestamp, incident_id, event_type, cpb_hash, verdict_status, prev_hmac, entry_hmac "
+                    "FROM poem_ledger ORDER BY seq ASC"
+                )
+            rows = cur.fetchall()
+
+        return [
+            PoEMLedgerEntry(
+                seq=r[0],
+                timestamp=datetime.fromisoformat(r[1]),
+                incident_id=r[2],
+                event_type=r[3],
+                cpb_hash=r[4],
+                verdict_status=r[5],
+                prev_hmac=r[6],
+                entry_hmac=r[7],
+            )
+            for r in rows
+        ]
+
+    def verify_chain(self) -> tuple[bool, list[str]]:
+        """Recompute and verify every HMAC link from genesis to head."""
+        errors: list[str] = []
+        with self._lock:
+            cur = self._conn.execute(
+                "SELECT seq, timestamp, incident_id, event_type, cpb_hash, verdict_status, prev_hmac, entry_hmac "
+                "FROM poem_ledger ORDER BY seq ASC"
+            )
+            rows = cur.fetchall()
+
+        expected_prev = GENESIS_HMAC
+        for seq, ts_iso, inc_id, ev_type, cpb_hash, v_stat, prev_hmac, entry_hmac in rows:
+            if prev_hmac != expected_prev:
+                errors.append(f"seq_{seq}:prev_hmac_mismatch")
+            expected_hmac = self._compute_hmac(
+                seq, ts_iso, inc_id, ev_type, cpb_hash, v_stat, prev_hmac
+            )
+            if not hmac.compare_digest(entry_hmac, expected_hmac):
+                errors.append(f"seq_{seq}:entry_hmac_tampered")
+            expected_prev = entry_hmac
+
+        return (len(errors) == 0, errors)
+
+    def close(self) -> None:
+        """Close underlying SQLite connection."""
+        with self._lock:
+            self._conn.close()
