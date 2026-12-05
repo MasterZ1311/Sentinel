@@ -26,7 +26,7 @@ Per `INNOVATION_DOSSIER.md §13.3` (*Wardley Mapping*), commodity infrastructure
 
 | Architectural Layer | Technology Choice | Wardley Stage | Justification (`§5.3`) | License / Disclosure (`§7`) |
 | :--- | :--- | :---: | :--- | :--- |
-| **Trusted Verification Kernel (TVK Core, Layer 0)** | **Python 3.13 + Pure Stdlib (`collections`, `hmac`, `hashlib`, `sqlite3`) + Pydantic v2** | **Genesis / Custom** | Keeps Trusted Computing Base compact at **`902` non-blank / `1,080` raw LOC** across the 6 core TCB files (`721` non-blank excluding `contracts.py` schemas; strictly `< 1,500`-LOC ceiling, `FM-C5-3`), zero external graph/crypto sprawl inside the critical gate, `< 50 ms` target p99 verification latency (`< 15 ms` $N-1$ math). | Python PSF / MIT (`Pydantic v2`) |
+| **Trusted Verification Kernel (TVK Core, Layer 0)** | **Python 3.11+ + Pure Stdlib (`collections`, `hmac`, `hashlib`, `sqlite3`, `ipaddress`) + Pydantic v2** | **Genesis / Custom** | Keeps Trusted Computing Base compact at **`1,229` non-blank / `1,423` raw LOC** across the 6 core TCB files (`contracts.py`, `taint.py`, `n1_solver.py`, `ledger.py`, `latch.py`, `tvk.py`; strictly `< 1,500`-LOC ceiling, `FM-C5-3`), zero external graph/crypto sprawl inside the critical gate, `< 50 ms` target p99 verification latency (`< 15 ms` $N-1$ math). | Python PSF / MIT (`Pydantic v2`) |
 | **Control Plane API & Idempotency Layer (Layer 0)** | **FastAPI `0.141.1` + Uvicorn `0.40.0` + `Idempotency-Key` header** | **Commodity** | Typed OpenAPI schemas map cleanly to `CausalProofBundle` (`CPB`) & `SymptomEOP`; native async SSE/WebSocket support for live dashboard updates; adopts Stripe-style idempotent retries. | MIT (`FastAPI`), BSD (`Uvicorn`) |
 | **`PoEM` Execution Ledger & State Store (Layer 0 -> Tier 2)** | **SQLite WAL (`sqlite3`) + Append-Only JSONL** *(Tier 0)* $\rightarrow$ **Postgres + KMS WORM** *(Tier 2)* | **Custom over Commodity** | Zero-ops local ACID file persistence for Tier 0 (`$0/mo`), cryptographically chained via `HMAC-SHA256` to defeat `FARMA` memory forgery (`arXiv:2608.16032`). | Python Stdlib / PostgreSQL License |
 | **Telemetry & Fault Sandbox (Layer 1)** | **OpenTelemetry traces/spans + Prometheus (`prometheus_client 0.26.0`) + Docker Compose 3-tier demo (`Gateway -> Orders -> Postgres/Redis`)** | **Commodity** | Vendor-agnostic telemetry prevents Datadog ingestion lock-in; lightweight Docker microservices reproduce `DB Pool Saturation`, `Bad Deploy SHA`, `OOM Crash Loop`, and `AI Oops Poison Log` deterministically (`§6`). | Apache-2.0 (`OTel`, `Prom`, `prometheus_client`) |
@@ -43,7 +43,7 @@ Per `INNOVATION_DOSSIER.md §13.3` (*Wardley Mapping*), commodity infrastructure
 | Dimension | **Tier 0: TRIVORA Demo / Base** *(Built Now)* | **Tier 1: Shadow Design Partner** | **Tier 2/3: Enterprise EU DORA HA** |
 | :--- | :--- | :--- | :--- |
 | **Throughput & Scope** | `< 20 QPS`, 1 sandbox cluster, 4 Starter EOPs | `20–2,000 QPS`, 3–5 partner K8s clusters | `2K–100K+ QPS`, multi-region out-of-band HA |
-| **TVK Runtime** | Single FastAPI (`uvicorn`) process, `902` non-blank / `1,080` raw TCB LOC (`< 1,500` ceiling) | 2–4 stateless pods + Redis dedup cache | Out-of-band Rust/Go `< 1,500`-LOC TVK + OPA/PDB fence |
+| **TVK Runtime** | Single FastAPI (`uvicorn`) process, `1,229` non-blank / `1,423` raw TCB LOC (`< 1,500` ceiling) | 2–4 stateless pods + Redis dedup cache | Out-of-band Rust/Go `< 1,500`-LOC TVK + OPA/PDB fence |
 | **Ledger Persistence** | Local SQLite WAL + JSONL HMAC chain | Managed Postgres + KMS HMAC signing | Multi-AZ Postgres + S3 Object Lock WORM `PoEM` |
 | **GenAI Plane** | `httpx` BYO-LLM (`<= 15s` / 2 retries) + offline fallback | Async worker queue + PII NER scrubber | Customer-VPC `vLLM` / PrivateLink + token-bucket storm cap |
 | **Est. Monthly Infra** | **`$0 – $25 / mo`** (`~$0.053/run` var LLM `[HYPOTHESIS]`) | `$50 – $800 / mo` | `$2,000 – $25,000 / mo` |
@@ -73,8 +73,14 @@ SENTINEL_LLM_TIMEOUT_SEC=15.0
 SENTINEL_LLM_MAX_RETRIES=2
 
 # Target Sandbox / Actuator Mode (Layer 1 & 3)
-SENTINEL_ACTUATOR_MODE=sandbox      # sandbox | docker | k8s_dryrun
+SENTINEL_ACTUATOR_MODE=sandbox      # sandbox | docker | k8s_dryrun (wired in wire_control_plane)
 SENTINEL_TARGET_BASE_URL=http://localhost:8010
+
+# CORS, Rate Limiting & Read Auth Hardening (optional overrides)
+SENTINEL_CORS_ORIGINS=              # comma-separated origins in prod
+SENTINEL_RATE_LIMIT_MAX=30          # mutating POSTs per window per client
+SENTINEL_RATE_LIMIT_WINDOW_SEC=10.0
+SENTINEL_REQUIRE_AUTH_FOR_READS=false
 ```
 
 **Zero-Key Offline Guarantee:** Setting `SENTINEL_LLM_PROVIDER=mock` runs deterministic structured CPB synthesis + simulated failure/poisoning test modes so CI suites, `EXP-01..03`, and offline `A6` demo backups work with **zero external API dependency**.

@@ -37,6 +37,8 @@ services:
         value: sandbox
       - key: SENTINEL_SANDBOX_MODE
         value: http
+      # Render private services expose host:port (not a full URL);
+      # collector.py and actuator.py normalize host:port to http://host:port.
       - key: SENTINEL_TARGET_BASE_URL
         fromService:
           type: pserv
@@ -63,5 +65,7 @@ services:
     envVars:
       - key: PORT
         value: "8010"
+      - key: SENTINEL_ENV
+        value: prod
       - key: SENTINEL_SANDBOX_TOKEN
         sync: false

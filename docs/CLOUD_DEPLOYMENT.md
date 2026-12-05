@@ -35,10 +35,10 @@ flowchart LR
 | `SENTINEL_SANDBOX_TOKEN` | Shared bearer token (`X-Sandbox-Token`) required on `target-sandbox` `/admin/*` endpoints. | Required secret (`openssl rand -hex 32`) |
 | `SENTINEL_LLM_PROVIDER` | Swappable investigator backend (`mock` \| `openai` \| `gemini` \| `anthropic` \| `openai_compat`). Defaults cleanly to offline deterministic `mock` so deployments start without paid API keys. | `mock` |
 | `SENTINEL_LEDGER_PATH` | SQLite WAL file path for `PoEMLedger` (`poem_ledger.db`, `-wal`, `-shm`). Mount persistent storage at `/data`. | `/data/poem_ledger.db` |
-| `SENTINEL_SANDBOX_MODE` / `SENTINEL_TARGET_BASE_URL` | `http` + `http://target-sandbox:8010` for multi-container out-of-band isolation; `memory` for single-container `$0/mo` serverless free tiers. | `http` (Compose/K8s/Render) / `memory` (Fly single-VM default) |
+| `SENTINEL_SANDBOX_MODE` / `SENTINEL_TARGET_BASE_URL` | `http` + `http://target-sandbox:8010` (or scheme-less Render `host:port`, auto-normalized to `http://`) for multi-container out-of-band isolation; `memory` for single-container `$0/mo` serverless free tiers. | `http` (Compose/K8s/Render) / `memory` (Fly single-VM default) |
 
 > [!IMPORTANT]
-> **SecOps Defense-in-Depth Note for Public Internet Exposure:** In `SENTINEL_ENV=prod`, mutating endpoints require `X-Control-Plane-Token` and `/api/v1/demo/*` returns `403`, while read-only inspection endpoints (`GET /api/v1/telemetry/snapshot`, `/api/v1/incidents`, `/api/v1/ledger`, `/api/v1/dora/reports`) remain readable by the dashboard SPA. When exposing `prod` on the public internet, keep the Control Plane behind a private VPC/Tailscale tunnel or enable the edge `basic_auth` block in [`deploy/Caddyfile`](file:///e:/Project%20Sentinel/deploy/Caddyfile) so raw `active_alerts` are never publicly readable.
+> **SecOps Defense-in-Depth Note for Public Internet Exposure:** In `SENTINEL_ENV=prod`, mutating endpoints require `X-Control-Plane-Token` and `/api/v1/demo/*` returns `403`. `GET /api/v1/telemetry/snapshot` and `GET /api/v1/incidents` scrub `snapshot.active_alerts` on read, and you can optionally set `SENTINEL_REQUIRE_AUTH_FOR_READS=true` (matching the dashboard `X-Control-Plane-Token` header) or enable edge `basic_auth` in [`deploy/Caddyfile`](file:///e:/Project%20Sentinel/deploy/Caddyfile) when exposing `prod` on the public internet.
 
 ### Container Security Controls Applied
 - **Non-root UIDs:** Control Plane (`10001:10001`), Target Sandbox (`10002:10002`), Nginx Dashboard (`nginx` / `101`), Kubernetes PodSecurity `restricted`.
@@ -72,7 +72,7 @@ flowchart LR
 ---
 
 ### Option B — Google Cloud Run (`deploy/cloudrun.yaml`, Scale-to-Zero `$0/mo` Free Tier)
-Uses Cloud Run Gen2 multi-container revision (`controlplane` on `:8080` + `target-sandbox` sidecar on `127.0.0.1:8010`) with `minScale: "0"` and `maxScale: "3"`.
+Uses Cloud Run Gen2 multi-container revision (`controlplane` on `:8080` + `target-sandbox` sidecar on `127.0.0.1:8010`) with `minScale: "0"`, `maxScale: "3"`, and `timeoutSeconds: 120` (headroom for real LLM calls + `30s` hold window). Note that `emptyDir` resets SQLite state on scale-to-zero; for persistent production state mount Cloud Filestore NFS on `/data` and set `minScale: "1"`.
 
 1. Build and push both images to Artifact Registry:
    ```bash
@@ -120,7 +120,7 @@ Includes persistent `/data` Fly Volume for SQLite WAL `PoEM` ledger and automati
 ---
 
 ### Option D — Render Blueprint (`deploy/render.yaml`)
-Deploys `sentinel-pcc-controlplane` (Docker web service with `/data` persistent disk) + `sentinel-pcc-sandbox` (private `pserv` reachable only internally).
+Deploys `sentinel-pcc-controlplane` (Docker web service with `/data` persistent disk) + `sentinel-pcc-sandbox` (private `pserv` reachable only internally; its `host:port` `fromService.hostport` value is auto-normalized to `http://host:port` by `collector.py` and `actuator.py`).
 1. Push repository to GitHub and create a new **Render Blueprint** pointing at `deploy/render.yaml`.
 2. Fill the prompted `sync: false` secrets (`SENTINEL_HMAC_SECRET`, `SENTINEL_CONTROL_PLANE_TOKEN`, `SENTINEL_SANDBOX_TOKEN`).
 3. *`$0/mo` Free Tier adjustment:* Change `plan: starter` -> `plan: free`, remove `disk:` and `sentinel-pcc-sandbox`, and set `SENTINEL_SANDBOX_MODE=memory`, `SENTINEL_LEDGER_PATH=/tmp/poem_ledger.db`.

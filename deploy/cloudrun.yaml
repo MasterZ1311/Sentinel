@@ -18,6 +18,9 @@ spec:
   template:
     metadata:
       annotations:
+        # Note: minScale="0" uses ephemeral scratch storage below, so SQLite state resets on
+        # scale-to-zero. Set minScale="1" and mount Cloud Filestore (NFS) on /data for durable
+        # production persistence of PoEMLedger, SignedInventoryRegistry, and Erlang latches.
         autoscaling.knative.dev/minScale: "0"
         autoscaling.knative.dev/maxScale: "3"
         run.googleapis.com/execution-environment: gen2
@@ -25,13 +28,14 @@ spec:
         run.googleapis.com/container-dependencies: '{"controlplane":["target-sandbox"]}'
     spec:
       containerConcurrency: 40
-      timeoutSeconds: 60
+      timeoutSeconds: 120
       serviceAccountName: sentinel-pcc-runner@PROJECT_ID.iam.gserviceaccount.com
       volumes:
+        # Ephemeral local disk for zero-cost Cloud Run demo; replace with nfs for durable /data:
+        #   nfs: { server: <FILESTORE_IP>, path: /sentinel_data }
         - name: ledger-data
           emptyDir:
-            medium: Memory
-            sizeLimit: 128Mi
+            sizeLimit: 256Mi
       containers:
         - name: controlplane
           image: REGION-docker.pkg.dev/PROJECT_ID/sentinel-pcc/controlplane:0.1.0

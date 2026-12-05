@@ -29,7 +29,7 @@
 
 ## 3. Architecture Decision Record (`ADR-001`)
 
-- **Chosen Now (`Candidate A`):** Lean Python `3.13` Airlock — FastAPI + Pydantic v2 + pure-Python zero-LLM 6-file TVK (`1,236` raw / `1,049` non-blank LOC) + SQLite WAL `PoEM` + built Vite React SPA. Delivers **`0.7665 ms` TVK `p99`** and **`0.0372 ms` $N-1$ `p99`** with 1-command deploy at **`\$0–\$25/mo`**.
+- **Chosen Now (`Candidate A`):** Lean Python Airlock — FastAPI + Pydantic v2 + pure-Python zero-LLM 6-file TVK (`1,423` raw / `1,229` non-blank LOC) + SQLite WAL `PoEM`/Inventory/Latch/Dossier store + built Vite React SPA. Delivers **`0.7665 ms` TVK `p99`** and **`0.0372 ms` $N-1$ `p99`** with 1-command deploy at **`\$0–\$25/mo`**.
 - **Deferred (`Candidate B`):** Distributed Rust/Go `<1,500`-LOC TVK + Kafka/NATS + Managed Postgres + KMS WORM (`\$2K–\$25K+/mo`).
 - **Migration Triggers (`A -> B`) without Protocol Rewrites:** Because [`sentinel_pcc/contracts.py`](../../../sentinel_pcc/contracts.py) freezes `TelemetrySource`, `AIInvestigator`, `RecoveryActuator`, and `EvalHook`, migrate when hitting any of: `(1)` `> 50` K8s clusters, `(2)` `> 100` concurrent storm incidents / `> 5K` write QPS saturating single-writer SQLite (`Recreate` deploy strategy), or `(3)` contractual KMS hardware WORM attestation.
 

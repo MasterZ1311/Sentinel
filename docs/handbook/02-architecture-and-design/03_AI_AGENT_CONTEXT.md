@@ -9,7 +9,7 @@
 1. **`sentinel_pcc/contracts.py` is FROZEN:**
    - Do not modify schema shapes or protocol signatures (`CausalProofBundle`, `TelemetrySnapshot`, `SymptomEOP`, `VerificationVerdict`, `EvalScorecard`, `PoEMLedgerEntry`, `TelemetrySource`, `AIInvestigator`, `RecoveryActuator`, `EvalHook`) without an explicit versioned migration across tests, wiring, and frontend types (`dashboard/src/types.ts`).
 2. **6-File Zero-LLM Trusted Computing Base (`TCB`) Must Stay Under `1,500` LOC & Airgapped:**
-   - Core TCB files: `contracts.py`, `taint.py`, `n1_solver.py`, `ledger.py`, `latch.py`, `tvk.py` (currently **`1,236` raw / `1,049` non-blank LOC** per [`docs/DESIGN.md`](../../DESIGN.md#L17)).
+   - Core TCB files: `contracts.py`, `taint.py`, `n1_solver.py`, `ledger.py`, `latch.py`, `tvk.py` (currently **`1,423` raw / `1,229` non-blank LOC** per [`docs/DESIGN.md`](../../DESIGN.md#L17)).
    - **NEVER** import LLM SDKs, `httpx`/`requests`, `subprocess` (`shell=True`), `remediation/`, or `investigator/` inside those 6 TCB files.
 3. **Zero-Actuation Airlock in `sentinel_pcc/investigator/`:**
    - Files inside `sentinel_pcc/investigator/*` (`agent.py`, `slicer.py`, `scrubber.py`, `postmortem.py`) MUST maintain **0 imports** of `remediation`, `actuator`, `verifier`, `subprocess`, `n1_solver`, `tvk`, or `latch`.
