@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any, Literal
 
@@ -21,6 +22,7 @@ from sentinel_pcc.contracts import (
     TelemetrySnapshot,
     utc_now,
 )
+from sentinel_pcc.net_utils import normalize_target_base_url
 
 
 def _parse_prometheus_metrics(metrics_text: str) -> dict[str, dict[str, Any]]:
@@ -87,7 +89,7 @@ class SandboxTelemetrySource:
         mode: Literal["memory", "http", "testclient"] | None = None,
         base_url: str | None = None,
         sandbox_token: str | None = None,
-        timeout_sec: float = 5.0,
+        timeout_sec: float = 2.5,
         http_client: httpx.Client | TestClient | None = None,
         app: Any | None = None,
         engine: SandboxStateEngine | None = None,
@@ -103,9 +105,12 @@ class SandboxTelemetrySource:
             resolved_mode = mode
 
         self.mode = resolved_mode
-        self.base_url = (base_url or os.getenv("SENTINEL_TARGET_BASE_URL", "http://127.0.0.1:8010")).rstrip("/")
+        raw_url = base_url if base_url is not None else os.getenv("SENTINEL_TARGET_BASE_URL", "http://127.0.0.1:8010")
+        normalized = normalize_target_base_url(raw_url, default="http://127.0.0.1:8010")
+        assert normalized is not None
+        self.base_url = normalized
         self._sandbox_token = sandbox_token
-        self.timeout_sec = timeout_sec
+        self.timeout_sec = max(0.2, float(timeout_sec))
         self._owns_client = False
         self._client: httpx.Client | TestClient | None = None
         self._engine: SandboxStateEngine | None = None
@@ -123,7 +128,8 @@ class SandboxTelemetrySource:
             if http_client is not None:
                 self._client = http_client
             else:
-                self._client = httpx.Client(base_url=self.base_url, timeout=self.timeout_sec)
+                timeout_cfg = httpx.Timeout(self.timeout_sec, connect=min(1.5, self.timeout_sec))
+                self._client = httpx.Client(base_url=self.base_url, timeout=timeout_cfg)
                 self._owns_client = True
 
     def _token_headers(self) -> dict[str, str]:
@@ -189,11 +195,20 @@ class SandboxTelemetrySource:
             )
 
         assert self._client is not None
-        metrics_resp = self._client.get("/metrics")
+        if self._owns_client and isinstance(self._client, httpx.Client):
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                f_metrics = pool.submit(self._client.get, "/metrics")
+                f_topo = pool.submit(self._client.get, "/topology")
+                f_spans = pool.submit(self._client.get, "/spans")
+                metrics_resp = f_metrics.result()
+                topo_resp = f_topo.result()
+                spans_resp = f_spans.result()
+        else:
+            metrics_resp = self._client.get("/metrics")
+            topo_resp = self._client.get("/topology")
+            spans_resp = self._client.get("/spans")
         metrics_resp.raise_for_status()
-        topo_resp = self._client.get("/topology")
         topo_resp.raise_for_status()
-        spans_resp = self._client.get("/spans")
         spans_resp.raise_for_status()
 
         prom_by_service = _parse_prometheus_metrics(metrics_resp.text)

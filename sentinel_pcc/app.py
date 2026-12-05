@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 import hmac
+import math
 import os
+import threading
+import time
+from collections import OrderedDict, deque
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from sentinel_pcc.contracts import (
@@ -24,6 +31,61 @@ from sentinel_pcc.tvk import TrustedVerificationKernel
 
 _DEV_HMAC_DEFAULT = "dev-local-change-in-prod-32bytes"
 _DEV_CP_TOKEN_DEFAULT = "dev-control-plane-token"
+_DEV_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+]
+_MUTATING_PATH_PREFIXES = (
+    "/api/v1/verify",
+    "/api/v1/inventory",
+    "/api/v1/demo/",
+    "/api/v1/incidents/",
+)
+
+
+class _SlidingWindowRateLimiter:
+    """Bounded per-client sliding-window rate limiter for mutating control-plane endpoints."""
+
+    def __init__(self, max_requests: int = 30, window_sec: float = 10.0, max_clients: int = 4096) -> None:
+        self.max_requests = max(1, int(max_requests))
+        self.window_sec = max(0.5, float(window_sec))
+        self.max_clients = max(64, int(max_clients))
+        self._lock = threading.Lock()
+        self._buckets: OrderedDict[str, deque[float]] = OrderedDict()
+
+    def allow(self, key: str) -> tuple[bool, int]:
+        now = time.monotonic()
+        cutoff = now - self.window_sec
+        with self._lock:
+            dq = self._buckets.get(key)
+            if dq is None:
+                dq = deque()
+                self._buckets[key] = dq
+            else:
+                self._buckets.move_to_end(key)
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            if len(dq) >= self.max_requests:
+                retry_after = max(1, math.ceil(dq[0] + self.window_sec - now))
+                return (False, retry_after)
+            dq.append(now)
+            while len(self._buckets) > self.max_clients:
+                self._buckets.popitem(last=False)
+            return (True, 0)
+
+
+def resolve_cors_origins() -> list[str]:
+    """Resolve allowed CORS origins (explicit env override, or local Vite/preview in non-prod)."""
+    raw = os.getenv("SENTINEL_CORS_ORIGINS", "").strip()
+    if raw:
+        return [o.strip() for o in raw.split(",") if o.strip()]
+    if os.getenv("SENTINEL_ENV", "sandbox").lower() == "prod":
+        return []
+    return list(_DEV_CORS_ORIGINS)
 
 
 def resolve_control_plane_token() -> str:
@@ -41,6 +103,13 @@ def verify_control_plane_token(provided: str | None) -> bool:
         return False
     expected = resolve_control_plane_token()
     return hmac.compare_digest(provided, expected)
+
+
+def require_read_auth_if_configured(provided: str | None) -> None:
+    """Enforce ``X-Control-Plane-Token`` on reads when ``SENTINEL_REQUIRE_AUTH_FOR_READS`` is enabled."""
+    if os.getenv("SENTINEL_REQUIRE_AUTH_FOR_READS", "").lower() in ("1", "true", "yes"):
+        if not verify_control_plane_token(provided):
+            raise HTTPException(status_code=401, detail="invalid or missing X-Control-Plane-Token")
 
 
 @dataclass
@@ -77,10 +146,10 @@ def build_kernel_state(
     max_r = int(os.getenv("SENTINEL_LATCH_MAX_R", "3"))
     win_sec = int(os.getenv("SENTINEL_LATCH_WINDOW_SEC", "300"))
 
-    inventory = SignedInventoryRegistry(secret)
+    inventory = SignedInventoryRegistry(secret, db_path=db_path)
     registry = build_default_registry(inventory)
     ledger = PoEMLedger(db_path=db_path, hmac_secret=secret)
-    latch = ErlangRecurrenceLatch(max_r=max_r, window_sec=win_sec)
+    latch = ErlangRecurrenceLatch(max_r=max_r, window_sec=win_sec, db_path=db_path)
     tvk = TrustedVerificationKernel(
         inventory=inventory,
         registry=registry,
@@ -101,19 +170,68 @@ def build_kernel_state(
 def create_app(state: KernelState | None = None) -> FastAPI:
     """Construct FastAPI application around frozen Layer 0 contracts."""
     ks = state or build_kernel_state()
+
+    @asynccontextmanager
+    async def _lifespan(fast_app: FastAPI):
+        yield
+        orch = getattr(fast_app.state, "orchestrator", None)
+        if orch is not None and hasattr(orch, "close"):
+            orch.close()
+        ks.inventory.close()
+        ks.latch.close()
+        ks.ledger.close()
+
     app = FastAPI(
         title="Sentinel-PCC Control Plane (Layer 0 Base)",
         version="0.1.0",
         description="Zero-LLM Trusted Verification Kernel & PoEM Ledger for TRIVORA 2026",
+        lifespan=_lifespan,
     )
     app.state.kernel = ks
 
+    cors_origins = resolve_cors_origins()
+    if cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cors_origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_headers=["Content-Type", "X-Control-Plane-Token", "Idempotency-Key"],
+        )
+
+    limiter = _SlidingWindowRateLimiter(
+        max_requests=int(os.getenv("SENTINEL_RATE_LIMIT_MAX", "30")),
+        window_sec=float(os.getenv("SENTINEL_RATE_LIMIT_WINDOW_SEC", "10.0")),
+    )
+
+    @app.middleware("http")
+    async def mutating_rate_limit_middleware(request: Request, call_next):
+        if request.method == "POST" and any(request.url.path.startswith(p) for p in _MUTATING_PATH_PREFIXES):
+            client_ip = request.client.host if request.client else "unknown"
+            bucket_key = f"{client_ip}:{request.url.path.rsplit('/', 1)[0]}"
+            allowed, retry_after = limiter.allow(bucket_key)
+            if not allowed:
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "rate_limit_exceeded"},
+                    headers={"Retry-After": str(retry_after)},
+                )
+        return await call_next(request)
+
     @app.get("/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "kernel": "sentinel-pcc-tvk", "version": "0.1.0"}
+        return {
+            "status": "ok",
+            "kernel": "sentinel-pcc-tvk",
+            "version": "0.1.0",
+            "environment": os.getenv("SENTINEL_ENV", "sandbox").lower(),
+        }
 
     @app.get("/api/v1/inventory", response_model=list[SignedInventoryEntry])
-    def list_inventory() -> list[SignedInventoryEntry]:
+    def list_inventory(
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> list[SignedInventoryEntry]:
+        require_read_auth_if_configured(x_control_plane_token)
         return ks.inventory.list_entries()
 
     @app.post("/api/v1/inventory", response_model=SignedInventoryEntry)
@@ -140,7 +258,10 @@ def create_app(state: KernelState | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/v1/eops", response_model=list[SymptomEOP])
-    def list_eops() -> list[SymptomEOP]:
+    def list_eops(
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> list[SymptomEOP]:
+        require_read_auth_if_configured(x_control_plane_token)
         return ks.registry.list_eops()
 
     @app.post("/api/v1/verify", response_model=VerificationVerdict)
@@ -158,20 +279,33 @@ def create_app(state: KernelState | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/v1/ledger", response_model=list[PoEMLedgerEntry])
-    def get_ledger(incident_id: str | None = None) -> list[PoEMLedgerEntry]:
+    def get_ledger(
+        incident_id: str | None = None,
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> list[PoEMLedgerEntry]:
+        require_read_auth_if_configured(x_control_plane_token)
         return ks.ledger.list_entries(incident_id=incident_id)
 
     @app.get("/api/v1/ledger/verify")
-    def verify_ledger_chain() -> dict[str, object]:
+    def verify_ledger_chain(
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> dict[str, object]:
+        require_read_auth_if_configured(x_control_plane_token)
         valid, errors = ks.ledger.verify_chain()
         return {"chain_valid": valid, "errors": errors}
 
     @app.get("/api/v1/eval-summary")
-    def get_eval_summary() -> dict[str, float | int]:
+    def get_eval_summary(
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> dict[str, float | int]:
+        require_read_auth_if_configured(x_control_plane_token)
         return ks.tvk.eval_summary()
 
     @app.get("/api/v1/extensions")
-    def get_extensions() -> dict[str, list[str]]:
+    def get_extensions(
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> dict[str, list[str]]:
+        require_read_auth_if_configured(x_control_plane_token)
         return ks.registry.summary()
 
     from sentinel_pcc.wiring import wire_control_plane

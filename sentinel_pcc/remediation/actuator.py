@@ -9,6 +9,7 @@ import json
 import os
 import re
 import threading
+from collections import OrderedDict
 from collections.abc import Callable
 from typing import Any
 
@@ -24,6 +25,7 @@ from sentinel_pcc.contracts import (
 )
 from sentinel_pcc.extensions import ExtensionRegistry
 from sentinel_pcc.ledger import PoEMLedger
+from sentinel_pcc.net_utils import normalize_target_base_url
 from sentinel_pcc.taint import SignedInventoryRegistry
 
 DEFAULT_HMAC_SECRET = "dev-local-change-in-prod-32bytes"
@@ -324,7 +326,7 @@ class SandboxRecoveryActuator:
 
         self.mode = resolved_mode
         env_url = os.getenv("SENTINEL_TARGET_BASE_URL")
-        self.target_base_url = (target_base_url or env_url or "").rstrip("/") or None
+        self.target_base_url = normalize_target_base_url(target_base_url or env_url)
         self._explicit_http = http_client is not None or target_base_url is not None or bool(env_url)
         self._sandbox_token = sandbox_token or os.getenv("SENTINEL_SANDBOX_TOKEN", DEFAULT_SANDBOX_TOKEN)
         self._hmac_secret = hmac_secret or os.getenv("SENTINEL_HMAC_SECRET", DEFAULT_HMAC_SECRET)
@@ -338,15 +340,29 @@ class SandboxRecoveryActuator:
         self.action_callback = action_callback
         self.dry_run_callback = dry_run_callback
         self._http_client = http_client
+        self._pooled_http_client: httpx.Client | None = (
+            httpx.Client(base_url=self.target_base_url, timeout=5.0)
+            if (http_client is None and self.target_base_url is not None)
+            else None
+        )
         self.command_runner = command_runner
 
         self._lock = threading.RLock()
+        self._max_snapshots = 1024
+        self._max_consumed = 4096
         self._memory_state: dict[str, dict[str, Any]] = copy.deepcopy(
             initial_state if initial_state is not None else _default_memory_state()
         )
-        self._pre_snapshots: dict[tuple[str, str] | str, dict[str, Any]] = {}
-        self._consumed_verdicts: set[str] = set()
+        self._pre_snapshots: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
+        self._consumed_verdicts: OrderedDict[str, None] = OrderedDict()
         self.last_ledger_entry: PoEMLedgerEntry | None = None
+
+    def close(self) -> None:
+        """Close owned pooled HTTP client if created."""
+        with self._lock:
+            if self._pooled_http_client is not None:
+                self._pooled_http_client.close()
+                self._pooled_http_client = None
 
     def _use_http(self) -> bool:
         return (
@@ -387,15 +403,21 @@ class SandboxRecoveryActuator:
     def _http_headers(self) -> dict[str, str]:
         return {"X-Sandbox-Token": self._sandbox_token}
 
+    def _active_http_client(self) -> httpx.Client | Any | None:
+        if self._http_client is not None:
+            return self._http_client
+        if self._pooled_http_client is None and self.target_base_url is not None:
+            with self._lock:
+                if self._pooled_http_client is None and self.target_base_url is not None:
+                    self._pooled_http_client = httpx.Client(base_url=self.target_base_url, timeout=5.0)
+        return self._pooled_http_client
+
     def _http_get_state(self) -> dict[str, Any] | None:
+        client = self._active_http_client()
+        if client is None:
+            return None
         try:
-            if self._http_client is not None:
-                resp = self._http_client.get("/admin/state", headers=self._http_headers())
-            elif self.target_base_url is not None:
-                with httpx.Client(base_url=self.target_base_url, timeout=5.0) as client:
-                    resp = client.get("/admin/state", headers=self._http_headers())
-            else:
-                return None
+            resp = client.get("/admin/state", headers=self._http_headers())
             if resp.status_code == 200:
                 data = resp.json()
                 if isinstance(data, dict):
@@ -405,17 +427,13 @@ class SandboxRecoveryActuator:
         return None
 
     def _http_post_action(self, intent: RemediationIntent, dry_run: bool = False) -> tuple[bool, str]:
+        client = self._active_http_client()
+        if client is None:
+            return (False, "http_target_unconfigured")
         payload = intent.model_dump(mode="json")
         payload["dry_run"] = dry_run
         try:
-            if self._http_client is not None:
-                resp = self._http_client.post("/admin/action", json=payload, headers=self._http_headers())
-            elif self.target_base_url is not None:
-                with httpx.Client(base_url=self.target_base_url, timeout=5.0) as client:
-                    resp = client.post("/admin/action", json=payload, headers=self._http_headers())
-            else:
-                return (False, "http_target_unconfigured")
-
+            resp = client.post("/admin/action", json=payload, headers=self._http_headers())
             if 200 <= resp.status_code < 300:
                 prefix = "sandbox_http_dry_run_ok" if dry_run else "sandbox_http_executed"
                 return (True, f"{prefix}:{intent.action_type.value}:{intent.target_id}")
@@ -513,7 +531,12 @@ class SandboxRecoveryActuator:
             return (False, f"dry_run_failed:{policy_err}")
 
         current_replicas = 3
-        if not self._use_http() and self.state_reader is None and self.action_callback is None:
+        if self.state_reader is not None:
+            raw_state = self.state_reader()
+            nodes = raw_state.get("nodes") if isinstance(raw_state.get("nodes"), dict) else raw_state
+            if isinstance(nodes, dict) and isinstance(nodes.get(intent.target_id), dict):
+                current_replicas = int(nodes[intent.target_id].get("replicas", 3))
+        elif not self._use_http() and self.action_callback is None:
             with self._lock:
                 node = self._memory_state.get(intent.target_id)
                 if node is None:
@@ -526,28 +549,19 @@ class SandboxRecoveryActuator:
                     )
                     return (False, f"dry_run_failed:{err}")
                 current_replicas = int(node.get("replicas", 3))
-                if (
-                    intent.action_type == ActionType.SCALE_REPLICAS
-                    and current_replicas + intent.replica_delta < 1
-                ):
-                    err = "scale_below_one_replica"
-                    self._record_ledger(
-                        inc_id,
-                        "dry_run",
-                        {"intent": intent.model_dump(mode="json"), "error": err},
-                        "dry_run_failed",
-                    )
-                    return (False, f"dry_run_failed:{err}")
 
-        if self.dry_run_callback is not None:
-            ok, msg = self.dry_run_callback(intent)
+        if (
+            intent.action_type == ActionType.SCALE_REPLICAS
+            and current_replicas + intent.replica_delta < 1
+        ):
+            err = "scale_below_one_replica"
             self._record_ledger(
                 inc_id,
                 "dry_run",
-                {"intent": intent.model_dump(mode="json"), "message": msg},
-                "dry_run_passed" if ok else "dry_run_failed",
+                {"intent": intent.model_dump(mode="json"), "error": err},
+                "dry_run_failed",
             )
-            return (ok, msg if ok else f"dry_run_failed:{msg}")
+            return (False, f"dry_run_failed:{err}")
 
         if self.mode in ("docker", "k8s_dryrun"):
             cmd = build_cli_command(intent, mode=self.mode, dry_run=True, current_replicas=current_replicas)
@@ -559,6 +573,16 @@ class SandboxRecoveryActuator:
                 inc_id,
                 "dry_run",
                 {"intent": intent.model_dump(mode="json"), "cmd": cmd, "message": msg},
+                "dry_run_passed" if ok else "dry_run_failed",
+            )
+            return (ok, msg if ok else f"dry_run_failed:{msg}")
+
+        if self.dry_run_callback is not None:
+            ok, msg = self.dry_run_callback(intent)
+            self._record_ledger(
+                inc_id,
+                "dry_run",
+                {"intent": intent.model_dump(mode="json"), "message": msg},
                 "dry_run_passed" if ok else "dry_run_failed",
             )
             return (ok, msg if ok else f"dry_run_failed:{msg}")
@@ -627,7 +651,8 @@ class SandboxRecoveryActuator:
 
         auto_authorized = verdict.approved_to_execute is True and verdict.status == VerdictStatus.APPROVED_AUTO
         hitl_authorized = (
-            verdict.requires_hitl is True
+            verdict.status == VerdictStatus.AWAITING_HITL
+            and verdict.requires_hitl is True
             and hitl_token is not None
             and verify_hitl_approval(verdict.verdict_id, hitl_token, self._hmac_secret)
         )
@@ -688,12 +713,18 @@ class SandboxRecoveryActuator:
                         "refused:verdict_replay_blocked",
                     )
                     return (False, "execution_refused:verdict_replay_blocked")
-                self._consumed_verdicts.add(verdict.verdict_id)
+                self._consumed_verdicts[verdict.verdict_id] = None
+                self._consumed_verdicts.move_to_end(verdict.verdict_id)
+                while len(self._consumed_verdicts) > self._max_consumed:
+                    self._consumed_verdicts.popitem(last=False)
 
         pre_snapshot = self._capture_state()
+        snap_key = (inc_id, intent.pre_signed_rollback_token)
         with self._lock:
-            self._pre_snapshots[(inc_id, intent.pre_signed_rollback_token)] = copy.deepcopy(pre_snapshot)
-            self._pre_snapshots[intent.pre_signed_rollback_token] = copy.deepcopy(pre_snapshot)
+            self._pre_snapshots[snap_key] = copy.deepcopy(pre_snapshot)
+            self._pre_snapshots.move_to_end(snap_key)
+            while len(self._pre_snapshots) > self._max_snapshots:
+                self._pre_snapshots.popitem(last=False)
 
         if self.mode in ("docker", "k8s_dryrun"):
             current_replicas = 3
@@ -786,8 +817,6 @@ class SandboxRecoveryActuator:
 
         with self._lock:
             snap_hit = self._pre_snapshots.get((inc_id, intent.pre_signed_rollback_token))
-            if snap_hit is None:
-                snap_hit = self._pre_snapshots.get(intent.pre_signed_rollback_token)
             pre_snapshot = copy.deepcopy(snap_hit)
 
         rollback_action = eop.rollback_action if eop is not None else _DEFAULT_ROLLBACK_ACTION[intent.action_type]

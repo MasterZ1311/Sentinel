@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from sandbox.target_app import SCENARIO_NAMES, SandboxStateEngine
+from sentinel_pcc.net_utils import normalize_target_base_url
 from sentinel_pcc.telemetry.collector import SandboxTelemetrySource
 
 
@@ -94,7 +95,9 @@ def inject_fault(
         return _post(target)
 
     if isinstance(target, str):
-        with httpx.Client(base_url=target.rstrip("/"), timeout=5.0) as client:
+        normalized = normalize_target_base_url(target)
+        assert normalized is not None
+        with httpx.Client(base_url=normalized, timeout=5.0) as client:
             return _post(client)
 
     raise TypeError(f"Unsupported fault-injection target type: {type(target).__name__}")

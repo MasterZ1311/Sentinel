@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -139,8 +141,11 @@ class AnomalyDetector:
         self.latency_threshold_ms = latency_threshold_ms
         self.error_rate_threshold = error_rate_threshold
         self.db_pool_threshold = db_pool_threshold
-        self._stats: dict[tuple[str, str], _RollingMetricStats] = {}
-        self._baseline_shas: dict[str, str] = dict(_DEFAULT_GOOD_SHAS)
+        self._lock = threading.RLock()
+        self._max_tracked_series = 4096
+        self._max_tracked_services = 1024
+        self._stats: OrderedDict[tuple[str, str], _RollingMetricStats] = OrderedDict()
+        self._baseline_shas: OrderedDict[str, str] = OrderedDict(_DEFAULT_GOOD_SHAS)
 
     def _get_stats(self, node: ServiceNode, metric_key: str) -> _RollingMetricStats:
         key = (node.service_id, metric_key)
@@ -156,6 +161,10 @@ class AnomalyDetector:
                 min_std=min_std,
             )
             self._stats[key] = stats
+            while len(self._stats) > self._max_tracked_series:
+                self._stats.popitem(last=False)
+        else:
+            self._stats.move_to_end(key)
         return stats
 
     def _span_zscore_map(self, snapshot: TelemetrySnapshot) -> dict[str, float]:
@@ -261,6 +270,10 @@ class AnomalyDetector:
 
     def evaluate(self, snapshot: TelemetrySnapshot) -> AnomalyReport:
         """Analyze a snapshot, suppress propagated storm alerts, and classify fault domain."""
+        with self._lock:
+            return self._evaluate_locked(snapshot)
+
+    def _evaluate_locked(self, snapshot: TelemetrySnapshot) -> AnomalyReport:
         span_z_by_service = self._span_zscore_map(snapshot)
         candidates: list[AnomalyAlert] = []
         overall_max_z = 0.0
@@ -291,6 +304,10 @@ class AnomalyDetector:
                     stats_map[mkey].update(mval, self.ewma_alpha)
                 if node.service_id not in self._baseline_shas:
                     self._baseline_shas[node.service_id] = node.current_git_sha
+                else:
+                    self._baseline_shas.move_to_end(node.service_id)
+                while len(self._baseline_shas) > self._max_tracked_services:
+                    self._baseline_shas.popitem(last=False)
                 continue
 
             domain, mkey, mval, threshold, dom_z = finding

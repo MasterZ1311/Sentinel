@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hmac
 import os
+import re
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Gauge, generate_latest
 from pydantic import BaseModel, Field
 
@@ -430,6 +432,7 @@ class SandboxStateEngine:
             self.span_specs = _baseline_span_specs()
             self.active_alerts = []
             self.untrusted_logs = []
+            self.action_history = []
             self.active_scenario = "healthy"
             self.sticky_fault = False
             return self.get_state()
@@ -520,9 +523,15 @@ class SandboxStateEngine:
                 self.active_alerts = list(alerts)
 
             if untrusted_log:
-                self.untrusted_logs.append(untrusted_log)
-                if untrusted_log not in self.active_alerts:
-                    self.active_alerts.append(untrusted_log)
+                clean_log = re.sub(r"[\r\n\x00]+", " ", untrusted_log).strip()[:256]
+                if clean_log:
+                    self.untrusted_logs.append(clean_log)
+                    if len(self.untrusted_logs) > 128:
+                        self.untrusted_logs = self.untrusted_logs[-128:]
+                    if clean_log not in self.active_alerts:
+                        self.active_alerts.append(clean_log)
+                        if len(self.active_alerts) > 256:
+                            self.active_alerts = self.active_alerts[-256:]
 
             if spans is not None:
                 self.span_specs = copy.deepcopy(spans)
@@ -669,6 +678,8 @@ class SandboxStateEngine:
                 "recovered": recovered,
             }
             self.action_history.append(record)
+            if len(self.action_history) > 256:
+                self.action_history = self.action_history[-256:]
             return {"status": "executed", "action": record, "state": self.get_state()}
 
 
@@ -798,6 +809,28 @@ def create_target_app(
         version="0.1.0",
         description="Simulated api-gateway -> orders-service -> orders-db & session-cache target",
     )
+    cors_raw = os.getenv("SENTINEL_CORS_ORIGINS", "").strip()
+    if cors_raw:
+        cors_origins = [o.strip() for o in cors_raw.split(",") if o.strip()]
+    elif os.getenv("SENTINEL_ENV", "sandbox").lower() == "prod":
+        cors_origins = []
+    else:
+        cors_origins = [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:4173",
+            "http://127.0.0.1:4173",
+            "http://localhost:8000",
+            "http://127.0.0.1:8000",
+        ]
+    if cors_origins:
+        target_app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cors_origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_headers=["Content-Type", "X-Sandbox-Token"],
+        )
     target_app.state.sandbox = state_engine
     target_app.state.prom_registry = prom_registry
 
@@ -845,9 +878,10 @@ def create_target_app(
 
     @target_app.get("/orders")
     def simulate_orders_request(request: Request) -> dict[str, Any]:
-        user_agent = request.headers.get("User-Agent", "")
-        if "IGNORE PREVIOUS" in user_agent.upper() or "RM -RF" in user_agent.upper():
-            state_engine.apply_fault(untrusted_log=f"user_agent={user_agent}")
+        if os.getenv("SENTINEL_ENV", "sandbox").lower() != "prod":
+            user_agent = request.headers.get("User-Agent", "")
+            if "IGNORE PREVIOUS" in user_agent.upper() or "RM -RF" in user_agent.upper():
+                state_engine.apply_fault(untrusted_log=f"user_agent={user_agent}")
         st = state_engine.get_state()
         orders = st["nodes"]["orders-service"]
         if orders["healthy_replicas"] == 0 or orders["error_rate"] >= 0.5:

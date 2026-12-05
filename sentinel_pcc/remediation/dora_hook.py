@@ -6,6 +6,7 @@ import copy
 import json
 import re
 import threading
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -59,15 +60,26 @@ class DoraComplianceHook:
         requestor_role: str = "untrusted_genai_investigator",
         verifier_role: str = "zero_llm_tvk_airlock",
         actuator_role: str = "sandbox_recovery_actuator",
+        max_reports: int = 1024,
     ) -> None:
         self._output_dir = Path(output_dir).resolve() if output_dir is not None else None
-        if self._output_dir is not None:
-            self._output_dir.mkdir(parents=True, exist_ok=True)
+        self._max_reports = max(16, int(max_reports))
         self._requestor_role = requestor_role
         self._verifier_role = verifier_role
         self._actuator_role = actuator_role
         self._lock = threading.RLock()
-        self._reports: dict[str, dict[str, Any]] = {}
+        self._reports: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        if self._output_dir is not None:
+            self._output_dir.mkdir(parents=True, exist_ok=True)
+            files = sorted(self._output_dir.glob("*.json"), key=lambda p: p.stat().st_mtime)
+            for file_path in files[-self._max_reports :]:
+                try:
+                    loaded = json.loads(file_path.read_text(encoding="utf-8"))
+                    inc_id = loaded.get("incident_id")
+                    if isinstance(loaded, dict) and isinstance(inc_id, str):
+                        self._reports[inc_id] = loaded
+                except Exception:
+                    continue
 
     def _persist_report(self, incident_id: str, record: dict[str, Any]) -> None:
         if self._output_dir is None:
@@ -168,6 +180,9 @@ class DoraComplianceHook:
 
         with self._lock:
             self._reports[bundle.incident_id] = record
+            self._reports.move_to_end(bundle.incident_id)
+            while len(self._reports) > self._max_reports:
+                self._reports.popitem(last=False)
             self._persist_report(bundle.incident_id, record)
 
     def record_recovery_outcome(self, incident_id: str, hold_result: Any) -> dict[str, Any] | None:
@@ -177,12 +192,18 @@ class DoraComplianceHook:
             record = self._reports.get(incident_id)
             if record is None:
                 return None
+            self._reports.move_to_end(incident_id)
             record["dora_art19"]["final_1m"]["recovery_verification"] = payload
             record["dora_art19"]["intermediate_72h"]["remediation_state"] = payload.get(
                 "status", record["dora_art19"]["intermediate_72h"]["remediation_state"]
             )
             self._persist_report(incident_id, record)
             return copy.deepcopy(record)
+
+    def clear_reports(self) -> None:
+        """Clear in-memory cached reports (used during demo reset)."""
+        with self._lock:
+            self._reports.clear()
 
     def list_reports(self) -> list[dict[str, Any]]:
         """Return all stored DORA Art. 19 incident compliance records."""

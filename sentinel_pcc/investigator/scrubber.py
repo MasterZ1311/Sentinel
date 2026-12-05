@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from dataclasses import dataclass, field
 
@@ -47,13 +48,9 @@ _IPV4_RE = re.compile(
     r"(?<!\d)(?<!\d\.)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}"
     r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?!\.\d)(?!\d)"
 )
-_IPV6_RE = re.compile(
+_IPV6_CANDIDATE_RE = re.compile(
     r"(?<![A-Za-z0-9:])(?:"
-    r"(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}"
-    r"|(?:[0-9a-fA-F]{1,4}:){1,7}:"
-    r"|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}"
-    r"|::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}"
-    r"|2001:db8:[0-9a-fA-F:]*"
+    r"(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?:\.\d{1,3}){0,3}"
     r")(?![A-Za-z0-9:])"
 )
 _CREDIT_CARD_RE = re.compile(
@@ -102,8 +99,20 @@ def scrub_text(text: str) -> ScrubResult:
     for cat, pattern, repl in _API_KEY_PATTERNS:
         _apply(cat, pattern, repl)
     _apply("email", _EMAIL_RE, "[REDACTED_EMAIL]")
+
+    def _replace_ipv6(match: re.Match[str]) -> str:
+        nonlocal total
+        token = match.group(0)
+        try:
+            ipaddress.IPv6Address(token)
+        except ValueError:
+            return token
+        total += 1
+        categories["ipv6"] = categories.get("ipv6", 0) + 1
+        return "[REDACTED_IP]"
+
+    current = _IPV6_CANDIDATE_RE.sub(_replace_ipv6, current)
     _apply("ipv4", _IPV4_RE, "[REDACTED_IP]")
-    _apply("ipv6", _IPV6_RE, "[REDACTED_IP]")
     _apply("credit_card", _CREDIT_CARD_RE, "[REDACTED_CC]")
 
     return ScrubResult(

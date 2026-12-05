@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-import hmac
 import hashlib
+import hmac
+import json
 import re
-from collections import deque
+import sqlite3
+import threading
+from collections import OrderedDict, deque
+from pathlib import Path
 
 from sentinel_pcc.contracts import (
     ActionType,
@@ -48,9 +52,42 @@ class TaintValidationError(ValueError):
 class SignedInventoryRegistry:
     """Trusted store of signed CI/CD service assets, EOPs, and valid Git SHAs."""
 
-    def __init__(self, signing_secret: str) -> None:
+    def __init__(
+        self,
+        signing_secret: str,
+        db_path: str | Path | None = None,
+        max_entries: int = 4096,
+    ) -> None:
         self._secret = signing_secret.encode("utf-8")
-        self._entries: dict[str, SignedInventoryEntry] = {}
+        self._lock = threading.RLock()
+        self._max_entries = max(16, int(max_entries))
+        self._entries: OrderedDict[str, SignedInventoryEntry] = OrderedDict()
+        self._conn: sqlite3.Connection | None = None
+        if db_path is not None and str(db_path) != ":memory:":
+            Path(str(db_path)).parent.mkdir(parents=True, exist_ok=True)
+            self._conn = sqlite3.connect(str(db_path), timeout=5.0, check_same_thread=False)
+            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS signed_inventory ("
+                "asset_id TEXT PRIMARY KEY, asset_type TEXT NOT NULL, "
+                "allowed_git_shas TEXT NOT NULL, environment TEXT NOT NULL, signature TEXT NOT NULL)"
+            )
+            self._conn.commit()
+            rows = self._conn.execute(
+                "SELECT asset_id, asset_type, allowed_git_shas, environment, signature FROM signed_inventory"
+            ).fetchall()
+            for asset_id, asset_type, shas_json, env, sig in rows:
+                expected = self.compute_signature(asset_id, asset_type, env)
+                if hmac.compare_digest(sig, expected):
+                    self._entries[asset_id] = SignedInventoryEntry(
+                        asset_id=asset_id,
+                        asset_type=asset_type,  # type: ignore[arg-type]
+                        allowed_git_shas=json.loads(shas_json),
+                        environment=env,  # type: ignore[arg-type]
+                        signature=sig,
+                    )
+                    if len(self._entries) > self._max_entries:
+                        self._entries.popitem(last=False)
 
     def compute_signature(self, asset_id: str, asset_type: str, environment: str) -> str:
         """Compute deterministic HMAC signature over immutable asset identity."""
@@ -78,22 +115,42 @@ class SignedInventoryRegistry:
             environment=environment,  # type: ignore[arg-type]
             signature=sig,
         )
-        self._entries[asset_id] = entry
+        with self._lock:
+            self._entries[asset_id] = entry
+            self._entries.move_to_end(asset_id)
+            while len(self._entries) > self._max_entries:
+                self._entries.popitem(last=False)
+            if self._conn is not None:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO signed_inventory "
+                    "(asset_id, asset_type, allowed_git_shas, environment, signature) VALUES (?, ?, ?, ?, ?)",
+                    (asset_id, asset_type, json.dumps(entry.allowed_git_shas), environment, sig),
+                )
+                self._conn.commit()
         return entry
 
     def get_verified(self, asset_id: str) -> SignedInventoryEntry | None:
         """Return entry only if signature verifies against the trusted secret."""
-        entry = self._entries.get(asset_id)
-        if entry is None:
-            return None
-        expected = self.compute_signature(entry.asset_id, entry.asset_type, entry.environment)
-        if not hmac.compare_digest(entry.signature, expected):
-            return None
-        return entry
+        with self._lock:
+            entry = self._entries.get(asset_id)
+            if entry is None:
+                return None
+            expected = self.compute_signature(entry.asset_id, entry.asset_type, entry.environment)
+            if not hmac.compare_digest(entry.signature, expected):
+                return None
+            return entry
 
     def list_entries(self) -> list[SignedInventoryEntry]:
         """List all registered inventory entries."""
-        return list(self._entries.values())
+        with self._lock:
+            return list(self._entries.values())
+
+    def close(self) -> None:
+        """Close backing SQLite connection if configured."""
+        with self._lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
 
 
 def _contains_injection_marker(text: str) -> bool:
@@ -210,14 +267,23 @@ def verify_causal_path(
         reasons.append(f"causal_target_ungrounded:{target_id}_outside_causal_path")
 
     # 3. Verify temporal precedence t_root <= t_symptom on immutable span timestamps.
-    root_times = [s.timestamp for s in grounded_spans if s.service_id == bundle.root_service_id]
-    symp_times = [s.timestamp for s in grounded_spans if s.service_id == bundle.symptom_service_id]
-    if not root_times or not symp_times:
+    root_spans = [s for s in grounded_spans if s.service_id == bundle.root_service_id]
+    symp_spans = [s for s in grounded_spans if s.service_id == bundle.symptom_service_id]
+    if not root_spans or not symp_spans:
         path_valid = False
         reasons.append("causal_missing_endpoint_spans")
-    elif min(root_times) > max(symp_times):
-        path_valid = False
-        reasons.append("causal_temporal_inversion:root_span_after_symptom_span")
+    else:
+        anom_root_times = [s.timestamp for s in root_spans if abs(s.anomaly_zscore) >= 2.0]
+        anom_symp_times = [s.timestamp for s in symp_spans if abs(s.anomaly_zscore) >= 2.0]
+        eff_root = min(anom_root_times) if anom_root_times else min(s.timestamp for s in root_spans)
+        eff_symp = (
+            max(anom_symp_times)
+            if (anom_root_times and anom_symp_times)
+            else max(s.timestamp for s in symp_spans)
+        )
+        if eff_root > eff_symp:
+            path_valid = False
+            reasons.append("causal_temporal_inversion:root_span_after_symptom_span")
 
     return (path_valid, grounding_score, reasons)
 

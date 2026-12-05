@@ -27,9 +27,10 @@ class PoEMLedger:
         self._secret = hmac_secret.encode("utf-8")
         self._lock = threading.RLock()
         db_str = str(db_path)
+        self.db_path = db_str
         if db_str != ":memory:":
             Path(db_str).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(db_str, check_same_thread=False)
+        self._conn = sqlite3.connect(db_str, timeout=5.0, check_same_thread=False)
         self._init_schema()
 
     def _init_schema(self) -> None:

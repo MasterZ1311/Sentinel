@@ -6,9 +6,10 @@ import hashlib
 import threading
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 
 from sentinel_pcc.contracts import (
     ActionType,
@@ -66,7 +67,29 @@ class TrustedVerificationKernel:
         self.ttl_seconds = ttl_seconds
         self._idemp_lock = threading.RLock()
         self._idempotency_cache: OrderedDict[str, tuple[str, VerificationVerdict]] = OrderedDict()
-        self._eval_history: list[EvalScorecard] = []
+        self._inflight_idemp: dict[str, list[Any]] = {}
+        self._eval_history: deque[EvalScorecard] = deque(maxlen=2048)
+        self._eval_total = 0
+        self._eval_causal_sum = 0
+        self._eval_grounding_sum = 0.0
+        self._eval_taint_sum = 0
+        self._eval_n1_sum = 0
+        self._eval_overall_sum = 0.0
+
+    def hydrate_eval_history(self, scorecards: list[EvalScorecard]) -> None:
+        """Restore persisted EvalScorecard aggregates on startup."""
+        with self._idemp_lock:
+            for card in scorecards:
+                self._record_eval_locked(card)
+
+    def _record_eval_locked(self, card: EvalScorecard) -> None:
+        self._eval_history.append(card)
+        self._eval_total += 1
+        self._eval_causal_sum += int(card.causal_path_valid)
+        self._eval_grounding_sum += float(card.citation_grounding_score)
+        self._eval_taint_sum += int(card.taint_integrity_pass)
+        self._eval_n1_sum += int(card.n1_safety_pass)
+        self._eval_overall_sum += float(card.overall_eval_score)
 
     def verify(
         self,
@@ -78,17 +101,71 @@ class TrustedVerificationKernel:
     ) -> VerificationVerdict:
         """Deterministically evaluate a GenAI CausalProofBundle against live telemetry."""
         req_hash = ""
+        inflight_slot: list[Any] | None = None
         if idempotency_key:
             req_hash = hashlib.sha256(
                 (bundle.model_dump_json() + "|" + snapshot.model_dump_json()).encode("utf-8")
             ).hexdigest()
+            wait_slot: list[Any] | None = None
             with self._idemp_lock:
                 cached = self._idempotency_cache.get(idempotency_key)
                 if cached is not None:
                     cached_hash, cached_verdict = cached
                     if cached_hash != req_hash:
                         raise ValueError("idempotency_key_payload_mismatch")
+                    self._idempotency_cache.move_to_end(idempotency_key)
                     return cached_verdict
+                existing = self._inflight_idemp.get(idempotency_key)
+                if existing is not None:
+                    if existing[0] != req_hash:
+                        raise ValueError("idempotency_key_payload_mismatch")
+                    wait_slot = existing
+                else:
+                    inflight_slot = [req_hash, threading.Event(), None, None]
+                    self._inflight_idemp[idempotency_key] = inflight_slot
+            if wait_slot is not None:
+                wait_slot[1].wait()
+                if wait_slot[3] is not None:
+                    raise wait_slot[3]
+                return wait_slot[2]  # type: ignore[return-value]
+
+        try:
+            verdict = self._verify_uncached(bundle, snapshot, now_ts, dry_run_checker)
+        except BaseException as exc:
+            if idempotency_key and inflight_slot is not None:
+                with self._idemp_lock:
+                    self._inflight_idemp.pop(idempotency_key, None)
+                    inflight_slot[3] = exc
+                    inflight_slot[1].set()
+            raise
+
+        with self._idemp_lock:
+            self._record_eval_locked(verdict.eval_scorecard)
+            if idempotency_key:
+                self._idempotency_cache[idempotency_key] = (req_hash, verdict)
+                self._idempotency_cache.move_to_end(idempotency_key)
+                if len(self._idempotency_cache) > 1024:
+                    self._idempotency_cache.popitem(last=False)
+                if inflight_slot is not None:
+                    self._inflight_idemp.pop(idempotency_key, None)
+                    inflight_slot[2] = verdict
+                    inflight_slot[1].set()
+
+        for hook in self.registry.eval_hooks():
+            try:
+                hook.on_verdict(verdict, bundle)
+            except Exception:
+                pass
+
+        return verdict
+
+    def _verify_uncached(
+        self,
+        bundle: CausalProofBundle,
+        snapshot: TelemetrySnapshot,
+        now_ts: datetime | None,
+        dry_run_checker: Callable[[RemediationIntent], tuple[bool, str]] | None,
+    ) -> VerificationVerdict:
 
         t0 = time.perf_counter()
         reasons: list[str] = []
@@ -227,7 +304,7 @@ class TrustedVerificationKernel:
         ]
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
-        verdict = VerificationVerdict(
+        return VerificationVerdict(
             verdict_id=verdict_id,
             incident_id=bundle.incident_id,
             status=status,
@@ -242,25 +319,10 @@ class TrustedVerificationKernel:
             verified_latency_ms=elapsed_ms,
         )
 
-        with self._idemp_lock:
-            self._eval_history.append(eval_card)
-            if idempotency_key:
-                self._idempotency_cache[idempotency_key] = (req_hash, verdict)
-                if len(self._idempotency_cache) > 1024:
-                    self._idempotency_cache.popitem(last=False)
-
-        for hook in self.registry.eval_hooks():
-            try:
-                hook.on_verdict(verdict, bundle)
-            except Exception:
-                pass
-
-        return verdict
-
     def eval_summary(self) -> dict[str, float | int]:
         """Aggregate deterministic TRIVORA Sec 5.1 AI evaluation statistics."""
         with self._idemp_lock:
-            total = len(self._eval_history)
+            total = self._eval_total
             if total == 0:
                 return {
                     "total_evaluated": 0,
@@ -272,9 +334,9 @@ class TrustedVerificationKernel:
                 }
             return {
                 "total_evaluated": total,
-                "causal_valid_rate": round(sum(e.causal_path_valid for e in self._eval_history) / total, 3),
-                "avg_grounding_score": round(sum(e.citation_grounding_score for e in self._eval_history) / total, 3),
-                "taint_pass_rate": round(sum(e.taint_integrity_pass for e in self._eval_history) / total, 3),
-                "n1_pass_rate": round(sum(e.n1_safety_pass for e in self._eval_history) / total, 3),
-                "avg_overall_eval": round(sum(e.overall_eval_score for e in self._eval_history) / total, 3),
+                "causal_valid_rate": round(self._eval_causal_sum / total, 3),
+                "avg_grounding_score": round(self._eval_grounding_sum / total, 3),
+                "taint_pass_rate": round(self._eval_taint_sum / total, 3),
+                "n1_pass_rate": round(self._eval_n1_sum / total, 3),
+                "avg_overall_eval": round(self._eval_overall_sum / total, 3),
             }

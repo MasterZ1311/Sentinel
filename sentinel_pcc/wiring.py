@@ -10,9 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
+import re
+import sqlite3
 import threading
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,6 +28,7 @@ from pydantic import BaseModel, Field
 from sentinel_pcc.contracts import (
     ActionType,
     CausalProofBundle,
+    EvalScorecard,
     FaultDomain,
     RemediationIntent,
     VerdictStatus,
@@ -32,6 +37,8 @@ from sentinel_pcc.contracts import (
 from sentinel_pcc.investigator import (
     UntrustedGenAIInvestigator,
     generate_postmortem,
+    render_postmortem_markdown,
+    scrub_alerts,
 )
 from sentinel_pcc.n1_solver import evaluate_n1_contingency
 from sentinel_pcc.remediation import (
@@ -95,6 +102,17 @@ class HitlRejectRequest(BaseModel):
     reason: str = Field(default="Operator vetoed via 3-Line HITL Proof Card", max_length=300)
 
 
+_FINALIZED_STATUSES = frozenset(
+    {"executed", "rolled_back", "rejected_by_operator", "blocked", "execution_failed"}
+)
+_MAX_INCIDENTS = 500
+
+
+def _sanitize_operator_reason(reason: str) -> str:
+    cleaned = re.sub(r"[\r\n\x00]+", " ", reason).strip()
+    return (cleaned or "Operator vetoed via 3-Line HITL Proof Card")[:300]
+
+
 @dataclass
 class ControlPlaneOrchestrator:
     """Coordinates telemetry -> untrusted GenAI -> TVK -> actuator -> hold guard."""
@@ -106,32 +124,101 @@ class ControlPlaneOrchestrator:
     actuator: SandboxRecoveryActuator
     dora_hook: DoraComplianceHook
     hmac_secret: str
-    _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
+    db_path: str | None = None
+    _state_lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
+    _scenario_lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
     _incidents: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
     _by_verdict_id: dict[str, str] = field(default_factory=dict, repr=False)
-    _incident_order: list[str] = field(default_factory=list, repr=False)
+    _incident_order: deque[str] = field(default_factory=deque, repr=False)
+    _in_progress_verdicts: set[str] = field(default_factory=set, repr=False)
+    _conn: sqlite3.Connection | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        resolved_db = self.db_path or getattr(self.kernel.ledger, "db_path", ":memory:")
+        if resolved_db and str(resolved_db) != ":memory:":
+            Path(str(resolved_db)).parent.mkdir(parents=True, exist_ok=True)
+            self._conn = sqlite3.connect(str(resolved_db), timeout=5.0, check_same_thread=False)
+            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS incident_dossiers ("
+                "seq INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "incident_id TEXT UNIQUE NOT NULL, "
+                "verdict_id TEXT NOT NULL, "
+                "payload_json TEXT NOT NULL)"
+            )
+            self._conn.commit()
+            rows = self._conn.execute(
+                "SELECT payload_json FROM incident_dossiers ORDER BY seq DESC LIMIT ?",
+                (_MAX_INCIDENTS,),
+            ).fetchall()
+            restored_evals: list[EvalScorecard] = []
+            for (payload_json,) in reversed(rows):
+                try:
+                    rec = json.loads(payload_json)
+                    inc_id = str(rec["incident_id"])
+                    vrd_id = str(rec["verdict"]["verdict_id"])
+                    self._incidents[inc_id] = rec
+                    self._by_verdict_id[vrd_id] = inc_id
+                    self._incident_order.append(inc_id)
+                    restored_evals.append(EvalScorecard.model_validate(rec["verdict"]["eval_scorecard"]))
+                except Exception:
+                    continue
+            if restored_evals and self.kernel.tvk.eval_summary()["total_evaluated"] == 0:
+                self.kernel.tvk.hydrate_eval_history(restored_evals)
+
+    def close(self) -> None:
+        """Close persistent HTTP and SQLite resources held by orchestrator components."""
+        self.telemetry.close()
+        self.actuator.close()
+        with self._state_lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
 
     def _store_incident(self, record: dict[str, Any]) -> dict[str, Any]:
-        with self._lock:
+        with self._state_lock:
             inc_id = str(record["incident_id"])
             vrd_id = str(record["verdict"]["verdict_id"])
             if inc_id not in self._incidents:
                 self._incident_order.append(inc_id)
             self._incidents[inc_id] = record
             self._by_verdict_id[vrd_id] = inc_id
+            while len(self._incident_order) > _MAX_INCIDENTS:
+                evicted_id = self._incident_order.popleft()
+                evicted = self._incidents.pop(evicted_id, None)
+                if evicted is not None:
+                    evicted_vrd = str(evicted.get("verdict", {}).get("verdict_id", ""))
+                    if self._by_verdict_id.get(evicted_vrd) == evicted_id:
+                        self._by_verdict_id.pop(evicted_vrd, None)
+            if self._conn is not None:
+                payload_json = json.dumps(record, default=str)
+                self._conn.execute(
+                    "INSERT INTO incident_dossiers (incident_id, verdict_id, payload_json) VALUES (?, ?, ?) "
+                    "ON CONFLICT(incident_id) DO UPDATE SET verdict_id=excluded.verdict_id, payload_json=excluded.payload_json",
+                    (inc_id, vrd_id, payload_json),
+                )
+                self._conn.execute(
+                    "DELETE FROM incident_dossiers WHERE seq NOT IN ("
+                    "SELECT seq FROM incident_dossiers ORDER BY seq DESC LIMIT ?)",
+                    (_MAX_INCIDENTS,),
+                )
+                self._conn.commit()
             return record
 
     def list_incidents(self) -> list[dict[str, Any]]:
         """Return recorded incident dossiers ordered newest first."""
-        with self._lock:
+        with self._state_lock:
             return [self._incidents[iid] for iid in reversed(self._incident_order)]
 
     def get_snapshot_payload(self) -> dict[str, Any]:
         """Collect live/sandbox telemetry snapshot and statistical anomaly report."""
         snapshot = self.telemetry.fetch_snapshot()
         report = detect_anomalies(snapshot, detector=self.detector)
+        snap_data = snapshot.model_dump(mode="json")
+        scrubbed_alerts, _ = scrub_alerts(snapshot.active_alerts)
+        snap_data["active_alerts"] = scrubbed_alerts
         return {
-            "snapshot": snapshot.model_dump(mode="json"),
+            "snapshot": snap_data,
             "anomaly_report": report.model_dump(mode="json"),
         }
 
@@ -172,7 +259,11 @@ class ControlPlaneOrchestrator:
     ) -> dict[str, Any]:
         ledger_entries = self.kernel.ledger.list_entries(incident_id=incident_id)
         postmortem = generate_postmortem(bundle, verdict, ledger_entries)
+        postmortem_markdown = render_postmortem_markdown(postmortem)
         dora_report = self.dora_hook.get_report(incident_id)
+        snap_data = snapshot_before.model_dump(mode="json")
+        scrubbed_alerts, _ = scrub_alerts(list(snap_data.get("active_alerts", [])))
+        snap_data["active_alerts"] = scrubbed_alerts
         return {
             "incident_id": incident_id,
             "scenario": scenario,
@@ -181,9 +272,10 @@ class ControlPlaneOrchestrator:
             "execution_status": execution_status,
             "hold_verification": hold_res.model_dump(mode="json") if hold_res is not None else None,
             "postmortem": postmortem,
+            "postmortem_markdown": postmortem_markdown,
             "dora_report": dora_report,
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "snapshot": snapshot_before.model_dump(mode="json"),
+            "snapshot": snap_data,
         }
 
     def _build_unsafe_restart_bundle(
@@ -302,6 +394,13 @@ class ControlPlaneOrchestrator:
                     failure_reasons=list(verdict.reasons),
                     summary="Erlang MaxR/MaxT anti-masking latch froze repeated restarts and flagged defect PR.",
                 )
+            if hold_res is not None:
+                self.dora_hook.record_recovery_outcome(inc_id, hold_res)
+            else:
+                self.dora_hook.record_recovery_outcome(
+                    inc_id,
+                    {"status": "blocked_by_tvk", "passed": False, "reasons": list(verdict.reasons)},
+                )
 
         record = self._assemble_record(
             incident_id=inc_id,
@@ -316,7 +415,7 @@ class ControlPlaneOrchestrator:
 
     def trigger_scenario(self, req: DemoTriggerRequest) -> dict[str, Any]:
         """Inject a named sandbox fault scenario and run closed-loop Sentinel-PCC orchestration."""
-        with self._lock:
+        with self._scenario_lock:
             if req.scenario == "repeat_oom_latch":
                 last_record: dict[str, Any] | None = None
                 for _attempt in range(self.kernel.latch.max_r):
@@ -361,6 +460,7 @@ class ControlPlaneOrchestrator:
                         f"({verdict.n1_result.reason})."
                     ),
                 )
+                self.dora_hook.record_recovery_outcome(inc_id, hold_res)
                 blocked_record = self._store_incident(
                     self._assemble_record(
                         incident_id=inc_id,
@@ -394,41 +494,49 @@ class ControlPlaneOrchestrator:
             )
 
     def reset_demo(self) -> dict[str, Any]:
-        """Reset sandbox telemetry and clear known demo latch keys."""
-        with self._lock:
+        """Reset sandbox telemetry, active demo incident stream, and known demo latch keys."""
+        with self._scenario_lock:
             self.telemetry.reset()
             for svc, sha in (("orders-service", "a1b2c3d4"), ("orders-service", "bad99999")):
                 for dom in FaultDomain:
                     self.kernel.latch.reset(svc, sha, dom.value)
+            with self._state_lock:
+                self._incidents.clear()
+                self._by_verdict_id.clear()
+                self._incident_order.clear()
+                self._in_progress_verdicts.clear()
+                if self._conn is not None:
+                    self._conn.execute("DELETE FROM incident_dossiers")
+                    self._conn.commit()
+            self.dora_hook.clear_reports()
             snap = self.telemetry.fetch_snapshot()
-            return {"status": "reset_ok", "snapshot": snap.model_dump(mode="json")}
+            snap_data = snap.model_dump(mode="json")
+            scrubbed_alerts, _ = scrub_alerts(snap.active_alerts)
+            snap_data["active_alerts"] = scrubbed_alerts
+            return {"status": "reset_ok", "snapshot": snap_data}
 
     def approve_hitl(self, verdict_id: str, req: HitlApproveRequest) -> dict[str, Any]:
         """Sign HITL approval token, execute actuator, and verify hold-window recovery."""
-        with self._lock:
+        with self._state_lock:
             inc_id = self._by_verdict_id.get(verdict_id)
             if inc_id is None:
                 raise HTTPException(status_code=404, detail=f"Unknown verdict_id: {verdict_id}")
             record = self._incidents[inc_id]
             verdict = VerificationVerdict.model_validate(record["verdict"])
             bundle = CausalProofBundle.model_validate(record["bundle"])
-            if record["execution_status"] in ("executed", "rolled_back", "rejected_by_operator", "blocked"):
+            if verdict_id in self._in_progress_verdicts or record["execution_status"] in _FINALIZED_STATUSES:
                 raise HTTPException(
                     status_code=409,
-                    detail=f"Incident {inc_id} already finalized ({record['execution_status']})",
+                    detail=f"Incident {inc_id} already finalized or executing ({record['execution_status']})",
                 )
-
             if verdict.status != VerdictStatus.AWAITING_HITL or not verdict.requires_hitl:
                 raise HTTPException(
                     status_code=409,
                     detail=f"Verdict {verdict_id} ({verdict.status.value}) cannot be HITL-approved",
                 )
-            if record["execution_status"] in ("executed", "rolled_back", "rejected_by_operator", "blocked"):
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Incident {inc_id} already finalized ({record['execution_status']})",
-                )
+            self._in_progress_verdicts.add(verdict_id)
 
+        try:
             snapshot_before = self.telemetry.fetch_snapshot()
             n1_live = evaluate_n1_contingency(
                 bundle.intent,
@@ -449,14 +557,25 @@ class ControlPlaneOrchestrator:
             else:
                 token = sign_hitl_approval(verdict.verdict_id, secret=self.hmac_secret, operator=req.operator)
 
-            ok_exec, _msg = self.actuator.execute(
+            ok_exec, msg = self.actuator.execute(
                 bundle.intent,
                 verdict=verdict,
                 hitl_token=token,
                 incident_id=inc_id,
             )
             if not ok_exec:
-                raise HTTPException(status_code=400, detail=f"Actuator execution refused: {_msg}")
+                if not msg.startswith("execution_refused:"):
+                    failed_record = self._assemble_record(
+                        incident_id=inc_id,
+                        scenario=str(record["scenario"]),
+                        bundle=bundle,
+                        verdict=verdict.model_copy(update={"requires_hitl": False}),
+                        execution_status="execution_failed",
+                        hold_res=None,
+                        snapshot_before=snapshot_before,
+                    )
+                    self._store_incident(failed_record)
+                raise HTTPException(status_code=400, detail=f"Actuator execution refused: {msg}")
 
             hold_res = self._run_hold_guard(bundle, req.fast_hold, baseline_snapshot=snapshot_before)
             verdict_updated = verdict.model_copy(
@@ -474,33 +593,48 @@ class ControlPlaneOrchestrator:
                 snapshot_before=snapshot_after,
             )
             return self._store_incident(updated)
+        finally:
+            with self._state_lock:
+                self._in_progress_verdicts.discard(verdict_id)
 
     def reject_hitl(self, verdict_id: str, req: HitlRejectRequest) -> dict[str, Any]:
         """Record an operator veto for a pending HITL incident in PoEMLedger."""
-        with self._lock:
+        clean_reason = _sanitize_operator_reason(req.reason)
+        with self._state_lock:
             inc_id = self._by_verdict_id.get(verdict_id)
             if inc_id is None:
                 raise HTTPException(status_code=404, detail=f"Unknown verdict_id: {verdict_id}")
             record = self._incidents[inc_id]
             verdict = VerificationVerdict.model_validate(record["verdict"])
             bundle = CausalProofBundle.model_validate(record["bundle"])
-            if record["execution_status"] in ("executed", "rolled_back", "rejected_by_operator", "blocked"):
+            if verdict_id in self._in_progress_verdicts or record["execution_status"] in _FINALIZED_STATUSES:
                 raise HTTPException(
                     status_code=409,
-                    detail=f"Incident {inc_id} already finalized ({record['execution_status']})",
+                    detail=f"Incident {inc_id} already finalized or executing ({record['execution_status']})",
                 )
+            self._in_progress_verdicts.add(verdict_id)
 
+        try:
             self.kernel.ledger.append_step(
                 incident_id=inc_id,
                 event_type="hitl_rejected",
-                cpb_payload=f"{verdict_id}:{req.operator}:{req.reason}",
+                cpb_payload=f"{verdict_id}:{req.operator}:{clean_reason}",
                 verdict_status="rejected_by_operator",
+            )
+            self.dora_hook.record_recovery_outcome(
+                inc_id,
+                {
+                    "status": "rejected_by_operator",
+                    "passed": False,
+                    "operator": req.operator,
+                    "reason": clean_reason,
+                },
             )
             verdict_updated = verdict.model_copy(
                 update={
                     "approved_to_execute": False,
                     "requires_hitl": False,
-                    "reasons": [*verdict.reasons, f"hitl_vetoed:{req.operator}:{req.reason}"],
+                    "reasons": [*verdict.reasons, f"hitl_vetoed:{req.operator}:{clean_reason}"],
                 }
             )
             snapshot_now = self.telemetry.fetch_snapshot()
@@ -514,6 +648,9 @@ class ControlPlaneOrchestrator:
                 snapshot_before=snapshot_now,
             )
             return self._store_incident(updated)
+        finally:
+            with self._state_lock:
+                self._in_progress_verdicts.discard(verdict_id)
 
 
 def wire_control_plane(
@@ -561,8 +698,9 @@ def wire_control_plane(
             sticky_fault=snapshot_state.get("sticky_fault"),
         )
 
+    actuator_mode = os.getenv("SENTINEL_ACTUATOR_MODE", "sandbox").strip() or "sandbox"
     resolved_actuator = actuator or SandboxRecoveryActuator(
-        mode="sandbox",
+        mode=actuator_mode,
         hmac_secret=derived_hmac_secret,
         ledger=ks.ledger,
         inventory=ks.inventory,
@@ -572,11 +710,17 @@ def wire_control_plane(
         action_callback=_apply_via_telemetry,
         dry_run_callback=_dry_run_via_telemetry,
     )
-    resolved_dora = dora_hook or DoraComplianceHook()
+    ledger_db_path = getattr(ks.ledger, "db_path", ":memory:")
+    default_dora_dir = (
+        Path(ledger_db_path).parent / "dora_reports"
+        if ledger_db_path and ledger_db_path != ":memory:"
+        else None
+    )
+    resolved_dora = dora_hook or DoraComplianceHook(output_dir=default_dora_dir)
 
     ks.registry.register_telemetry("sandbox", resolved_telemetry)
     ks.registry.register_investigator("genai-cpb", resolved_investigator)
-    ks.registry.register_actuator("sandbox", resolved_actuator)
+    ks.registry.register_actuator(resolved_actuator.mode, resolved_actuator)
     ks.registry.register_eval_hook(resolved_dora)
 
     orchestrator = ControlPlaneOrchestrator(
@@ -587,6 +731,7 @@ def wire_control_plane(
         actuator=resolved_actuator,
         dora_hook=resolved_dora,
         hmac_secret=derived_hmac_secret,
+        db_path=ledger_db_path,
     )
     app.state.orchestrator = orchestrator
 
@@ -596,6 +741,10 @@ def wire_control_plane(
         if not verify_control_plane_token(token):
             raise HTTPException(status_code=401, detail="invalid or missing X-Control-Plane-Token")
 
+    def _require_read_auth_if_configured(token: str | None) -> None:
+        if os.getenv("SENTINEL_REQUIRE_AUTH_FOR_READS", "").lower() in ("1", "true", "yes"):
+            _require_cp_token(token)
+
     def _reject_demo_in_prod() -> None:
         if os.getenv("SENTINEL_ENV", "sandbox").lower() == "prod":
             raise HTTPException(status_code=403, detail="Demo endpoints disabled in prod environment")
@@ -603,15 +752,24 @@ def wire_control_plane(
     api = APIRouter(prefix="/api/v1", tags=["orchestrator"])
 
     @api.get("/telemetry/snapshot")
-    def get_telemetry_snapshot() -> dict[str, Any]:
+    def get_telemetry_snapshot(
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> dict[str, Any]:
+        _require_read_auth_if_configured(x_control_plane_token)
         return orchestrator.get_snapshot_payload()
 
     @api.get("/incidents")
-    def list_incidents() -> list[dict[str, Any]]:
+    def list_incidents(
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> list[dict[str, Any]]:
+        _require_read_auth_if_configured(x_control_plane_token)
         return orchestrator.list_incidents()
 
     @api.get("/dora/reports")
-    def list_dora_reports() -> list[dict[str, Any]]:
+    def list_dora_reports(
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> list[dict[str, Any]]:
+        _require_read_auth_if_configured(x_control_plane_token)
         return resolved_dora.list_reports()
 
     @api.post("/demo/trigger")
