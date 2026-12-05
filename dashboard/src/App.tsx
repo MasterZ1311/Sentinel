@@ -91,7 +91,7 @@ export function App() {
     async (preferNewest = false) => {
       setIsRefreshing(true);
       try {
-        const next = await fetchControlPlaneState();
+        const next = await fetchControlPlaneState(controlPlaneToken);
         const ordered = sortIncidentsNewestFirst(next.incidents);
         next.incidents = ordered;
         setState(next);
@@ -122,7 +122,7 @@ export function App() {
         setIsRefreshing(false);
       }
     },
-    [cacheIncidentSpans]
+    [cacheIncidentSpans, controlPlaneToken]
   );
 
   // Initial probe on mount
@@ -241,7 +241,12 @@ export function App() {
     setIsHitlActionPending(true);
     if (isLive) {
       try {
-        const updated = await approveHitlIncident(verdictId, operator, controlPlaneToken);
+        const updated = await approveHitlIncident(
+          verdictId,
+          operator,
+          controlPlaneToken,
+          fastHold
+        );
         await syncLiveState(false);
         setSelectedIncidentId(updated.incident_id);
         setStatusBanner({
@@ -262,7 +267,11 @@ export function App() {
       return;
     }
 
-    const { incident, state: nextState } = mockControlPlane.approve(verdictId, operator);
+    const { incident, state: nextState } = mockControlPlane.approve(
+      verdictId,
+      operator,
+      fastHold
+    );
     nextState.incidents = sortIncidentsNewestFirst(nextState.incidents);
     setState(nextState);
     if (incident) {

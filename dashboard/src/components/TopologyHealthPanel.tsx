@@ -1,5 +1,6 @@
 import { Cpu, Database, GitBranch, Globe, HardDrive, Layers, Server } from "lucide-react";
-import type { IncidentRecord, ServiceEdge, ServiceNode, TelemetrySnapshot } from "../types";
+import { computeTopologyLayout } from "../topologyLayout";
+import type { IncidentRecord, ServiceNode, TelemetrySnapshot } from "../types";
 import { classifyNodeHealth, formatPct, formatUtcTime, type HealthTone } from "../utils";
 
 interface TopologyHealthPanelProps {
@@ -43,34 +44,11 @@ function nodeIcon(nodeType: ServiceNode["node_type"]) {
   return <Server className="h-4 w-4 text-indigo-400" />;
 }
 
-function getSvgCoords(nodes: ServiceNode[]): Record<string, { x: number; y: number }> {
-  const presets: Record<string, { x: number; y: number }> = {
-    "api-gateway": { x: 110, y: 105 },
-    "orders-service": { x: 350, y: 105 },
-    "orders-db": { x: 605, y: 54 },
-    "session-cache": { x: 605, y: 156 },
-  };
-  const coords: Record<string, { x: number; y: number }> = {};
-  let fallbackIndex = 0;
-  for (const n of nodes) {
-    if (presets[n.service_id]) {
-      coords[n.service_id] = presets[n.service_id];
-    } else {
-      coords[n.service_id] = {
-        x: 130 + (fallbackIndex % 3) * 230,
-        y: 65 + Math.floor(fallbackIndex / 3) * 90,
-      };
-      fallbackIndex += 1;
-    }
-  }
-  return coords;
-}
-
-function isCausalEdge(edge: ServiceEdge, causalPath: string[]): boolean {
+function isCausalEdge(source: string, target: string, causalPath: string[]): boolean {
   for (let i = 0; i < causalPath.length - 1; i += 1) {
     const a = causalPath[i];
     const b = causalPath[i + 1];
-    if ((edge.source === a && edge.target === b) || (edge.source === b && edge.target === a)) {
+    if ((source === a && target === b) || (source === b && target === a)) {
       return true;
     }
   }
@@ -90,7 +68,7 @@ export function TopologyHealthPanel({
     return a.service_id.localeCompare(b.service_id);
   });
 
-  const coords = getSvgCoords(sortedNodes);
+  const layout = computeTopologyLayout(sortedNodes, snapshot.edges);
   const causalPath = activeIncident?.bundle.causal_path ?? [];
   const rootId = activeIncident?.bundle.root_service_id;
   const symptomId = activeIncident?.bundle.symptom_service_id;
@@ -114,10 +92,10 @@ export function TopologyHealthPanel({
       </div>
 
       {/* Directed Dependency Topology Graph */}
-      <div className="mb-4 overflow-hidden rounded-lg border border-slate-800/90 bg-[#090D16] p-3">
+      <div className="mb-4 overflow-x-auto rounded-lg border border-slate-800/90 bg-[#090D16] p-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
           <span className="font-mono uppercase tracking-wider text-slate-400">
-            Live Service Dependency Flow
+            Live Service Dependency Flow ({sortedNodes.length} nodes)
           </span>
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1">
@@ -138,8 +116,12 @@ export function TopologyHealthPanel({
         </div>
 
         <svg
-          viewBox="0 0 740 210"
-          className="h-40 w-full select-none sm:h-44"
+          viewBox={`0 0 ${layout.width} ${layout.height}`}
+          style={{
+            minWidth: layout.width > 740 ? `${Math.round(layout.width * 0.85)}px` : undefined,
+            height: `${Math.min(380, Math.max(176, Math.round(layout.height * 0.85)))}px`,
+          }}
+          className="w-full select-none"
           role="img"
           aria-label="Service dependency topology graph"
         >
@@ -169,26 +151,16 @@ export function TopologyHealthPanel({
           </defs>
 
           {/* Edges */}
-          {snapshot.edges.map((edge) => {
-            const from = coords[edge.source];
-            const to = coords[edge.target];
-            if (!from || !to) return null;
-            const highlighted = isCausalEdge(edge, causalPath);
-            // Offset endpoints to stop cleanly at card borders (width 156, height 68)
-            const x1 = from.x + 78;
-            const y1 = from.y;
-            const x2 = to.x - 80;
-            const y2 = to.y;
+          {layout.edges.map((edgeLayout) => {
+            const highlighted = isCausalEdge(edgeLayout.from, edgeLayout.to, causalPath);
             return (
-              <g key={`${edge.source}->${edge.target}`}>
-                <line
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
+              <g key={`${edgeLayout.from}->${edgeLayout.to}`}>
+                <path
+                  d={edgeLayout.path}
+                  fill="none"
                   stroke={highlighted ? "#F59E0B" : "#334155"}
                   strokeWidth={highlighted ? 2.6 : 1.75}
-                  strokeDasharray={highlighted ? "6 4" : undefined}
+                  strokeDasharray={highlighted || edgeLayout.isFeedback ? "6 4" : undefined}
                   markerEnd={highlighted ? "url(#arrow-causal)" : "url(#arrow-normal)"}
                 />
               </g>
@@ -197,7 +169,7 @@ export function TopologyHealthPanel({
 
           {/* Nodes */}
           {sortedNodes.map((node) => {
-            const pt = coords[node.service_id];
+            const pt = layout.coords[node.service_id];
             if (!pt) return null;
             const tone = classifyNodeHealth(node);
             const styles = TONE_STYLES[tone];
@@ -207,43 +179,55 @@ export function TopologyHealthPanel({
               node.max_connections > 0
                 ? Math.round((node.active_connections / node.max_connections) * 100)
                 : 0;
+            const labelId =
+              node.service_id.length > 16
+                ? `${node.service_id.slice(0, 15)}…`
+                : node.service_id;
+            const cardX = pt.x - layout.nodeWidth / 2;
+            const cardY = pt.y - layout.nodeHeight / 2;
 
             return (
-              <g key={node.service_id} transform={`translate(${pt.x - 78}, ${pt.y - 34})`}>
+              <g key={node.service_id} transform={`translate(${cardX}, ${cardY})`}>
+                <title>{node.service_id}</title>
                 <rect
-                  width={156}
-                  height={68}
+                  width={layout.nodeWidth}
+                  height={layout.nodeHeight}
                   rx={8}
                   fill="#111827"
                   stroke={styles.stroke}
                   strokeWidth={isRoot || isSymptom ? 2.2 : 1.4}
                 />
-                <rect width={156} height={68} rx={8} fill={styles.fill} />
-                <circle cx={14} cy={17} r={4} fill={styles.stroke} />
+                <rect
+                  width={layout.nodeWidth}
+                  height={layout.nodeHeight}
+                  rx={8}
+                  fill={styles.fill}
+                />
+                <circle cx={14} cy={19} r={4} fill={styles.stroke} />
                 <text
                   x={24}
-                  y={21}
+                  y={23}
                   fill="#F8FAFC"
                   fontSize={12}
                   fontWeight={600}
                   fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                 >
-                  {node.service_id}
+                  {labelId}
                 </text>
-                <text x={14} y={39} fill="#94A3B8" fontSize={10} fontFamily="ui-monospace, monospace">
+                <text x={14} y={42} fill="#94A3B8" fontSize={10} fontFamily="ui-monospace, monospace">
                   {`rep ${node.healthy_replicas}/${node.replicas} · p99 ${Math.round(
                     node.p99_latency_ms
                   )}ms`}
                 </text>
-                <text x={14} y={55} fill="#CBD5E1" fontSize={10} fontFamily="ui-monospace, monospace">
-                  {node.node_type === "database"
+                <text x={14} y={59} fill="#CBD5E1" fontSize={10} fontFamily="ui-monospace, monospace">
+                  {node.node_type === "database" || node.node_type === "cache"
                     ? `pool ${node.active_connections}/${node.max_connections} (${poolPct}%)`
                     : `mem ${Math.round(node.mem_util * 100)}% · err ${(
                         node.error_rate * 100
                       ).toFixed(1)}%`}
                 </text>
                 {(isRoot || isSymptom) && (
-                  <g transform="translate(102, -8)">
+                  <g transform={`translate(${layout.nodeWidth - 54}, -8)`}>
                     <rect
                       width={50}
                       height={15}

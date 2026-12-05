@@ -1,6 +1,8 @@
 import {
   Activity,
   Clock,
+  Eye,
+  EyeOff,
   KeyRound,
   Pause,
   Play,
@@ -11,6 +13,7 @@ import {
   WifiOff,
   Zap,
 } from "lucide-react";
+import { useState } from "react";
 import type { HealthResponse, LedgerVerifyResult } from "../types";
 
 interface HeaderBarProps {
@@ -48,6 +51,7 @@ export function HeaderBar({
   controlPlaneToken,
   onChangeControlPlaneToken,
 }: HeaderBarProps) {
+  const [showToken, setShowToken] = useState(false);
   const isStale = telemetryAgeSec > 10.0;
 
   return (
@@ -66,6 +70,11 @@ export function HeaderBar({
               <span className="rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
                 v{health.version || "0.1.0"}
               </span>
+              {health.environment && (
+                <span className="rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[11px] uppercase text-sky-300">
+                  {health.environment}
+                </span>
+              )}
               {lastVerdictLatencyMs !== null && (
                 <span className="hidden rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-emerald-300 md:inline-flex">
                   TVK {lastVerdictLatencyMs.toFixed(2)}ms &lt;50ms
@@ -167,20 +176,53 @@ export function HeaderBar({
 
           {/* Session-Scoped Operator Token (never hardcoded in bundle) */}
           <label
-            title="X-Control-Plane-Token for mutating control plane requests (stored in sessionStorage only)"
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#111827] px-2 py-1 text-xs text-slate-300"
+            title={
+              controlPlaneToken.trim()
+                ? "X-Control-Plane-Token configured in sessionStorage for mutating control plane requests"
+                : "Enter X-Control-Plane-Token (from .env.example SENTINEL_CONTROL_PLANE_TOKEN or deployment secret) for trigger/reset/HITL actions"
+            }
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${
+              isLive && !controlPlaneToken.trim()
+                ? "border-amber-500/45 bg-amber-500/10 text-amber-200"
+                : "border-slate-700 bg-[#111827] text-slate-300"
+            }`}
           >
             <KeyRound
-              className={`h-3.5 w-3.5 ${controlPlaneToken ? "text-emerald-400" : "text-amber-400"}`}
+              className={`h-3.5 w-3.5 shrink-0 ${
+                controlPlaneToken.trim() ? "text-emerald-400" : "text-amber-400"
+              }`}
             />
             <input
-              type="password"
+              type={showToken ? "text" : "password"}
               value={controlPlaneToken}
               onChange={(e) => onChangeControlPlaneToken(e.target.value)}
               aria-label="X-Control-Plane-Token"
-              placeholder="Operator token"
+              placeholder={isLive ? "Paste CP token..." : "Operator token"}
               className="w-28 bg-transparent font-mono text-[11px] text-slate-200 placeholder:text-slate-500 focus:outline-none"
             />
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                setShowToken((prev) => !prev);
+              }}
+              aria-label={showToken ? "Hide operator token" : "Show operator token"}
+              title={showToken ? "Hide token" : "Reveal token"}
+              className="text-slate-400 transition hover:text-slate-200"
+            >
+              {showToken ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+            </button>
+            <span
+              className={`rounded px-1 py-0.5 font-mono text-[9px] font-semibold uppercase ${
+                controlPlaneToken.trim()
+                  ? "bg-emerald-500/15 text-emerald-300"
+                  : isLive
+                  ? "bg-amber-500/20 text-amber-300"
+                  : "bg-slate-800 text-slate-400"
+              }`}
+            >
+              {controlPlaneToken.trim() ? "Auth Set" : isLive ? "Needed" : "Optional"}
+            </span>
           </label>
 
           {/* Manual Refresh */}

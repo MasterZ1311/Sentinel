@@ -32,6 +32,58 @@ const PROOF_LINE_LABELS = [
   "03 N-1 & ROLLBACK",
 ];
 
+function renderPostmortemMarkdown(markdown: string) {
+  const lines = markdown.split(/\r?\n/);
+  return (
+    <div className="space-y-1.5 text-[11px] leading-relaxed text-slate-200">
+      {lines.map((rawLine, idx) => {
+        const line = rawLine.trimEnd();
+        if (!line.trim()) {
+          return <div key={idx} className="h-1" />;
+        }
+        if (line.startsWith("# ")) {
+          return (
+            <h4 key={idx} className="font-mono text-xs font-bold text-sky-300">
+              {line.slice(2)}
+            </h4>
+          );
+        }
+        if (line.startsWith("## ") || line.startsWith("### ")) {
+          const text = line.replace(/^#{2,3}\s+/, "");
+          return (
+            <h5
+              key={idx}
+              className="pt-1 font-mono text-[11px] font-semibold uppercase tracking-wide text-emerald-300"
+            >
+              {text}
+            </h5>
+          );
+        }
+        if (line.startsWith("- ") || line.startsWith("* ")) {
+          return (
+            <div key={idx} className="flex items-start gap-1.5 pl-1">
+              <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-sky-400" />
+              <span className="text-slate-300">{line.slice(2)}</span>
+            </div>
+          );
+        }
+        if (/^\d+\.\s+/.test(line)) {
+          return (
+            <div key={idx} className="pl-2 font-mono text-[10.5px] text-slate-300">
+              {line}
+            </div>
+          );
+        }
+        return (
+          <p key={idx} className="text-slate-300">
+            {line}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 export function HitlProofCardPanel({
   incident,
   isActionPending,
@@ -41,6 +93,7 @@ export function HitlProofCardPanel({
   const [operator, setOperator] = useState("sre-oncall");
   const [rejectReason, setRejectReason] = useState("Operator vetoed via 3-Line HITL Proof Card");
   const [showDoraDrawer, setShowDoraDrawer] = useState(false);
+  const [doraTab, setDoraTab] = useState<"markdown" | "json">("markdown");
 
   if (!incident) {
     return (
@@ -64,8 +117,18 @@ export function HitlProofCardPanel({
     );
   }
 
-  const { verdict, bundle, execution_status, hold_verification, postmortem, dora_report } =
-    incident;
+  const {
+    verdict,
+    bundle,
+    execution_status,
+    hold_verification,
+    postmortem,
+    postmortem_markdown,
+    dora_report,
+  } = incident;
+  const effectiveMarkdown =
+    postmortem_markdown ?? (typeof postmortem === "string" ? postmortem : null);
+  const rawAuditPayload = dora_report ?? (typeof postmortem === "object" ? postmortem : null);
   const meta = getVerdictMeta(verdict.status);
   const canHitlAct =
     verdict.requires_hitl &&
@@ -405,10 +468,44 @@ export function HitlProofCardPanel({
                 ))}
               </div>
             )}
+            {(hold_verification.poll_count !== undefined ||
+              (hold_verification.final_metrics &&
+                Object.keys(hold_verification.final_metrics).length > 0)) && (
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-400">
+                {hold_verification.poll_count !== undefined && (
+                  <span>Polls: {hold_verification.poll_count}</span>
+                )}
+                {hold_verification.final_metrics &&
+                  Object.entries(hold_verification.final_metrics).map(([k, v]) => (
+                    <span
+                      key={k}
+                      className="rounded border border-slate-700 bg-slate-900/70 px-1.5 py-0.5 text-slate-300"
+                    >
+                      {k}={typeof v === "number" ? Number(v.toFixed(3)) : String(v)}
+                    </span>
+                  ))}
+              </div>
+            )}
             {hold_verification.rollback_triggered && (
-              <div className="flex items-center gap-1.5 rounded border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 font-mono text-[11px] text-red-300">
-                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                <span>Auto-Rollback Triggered via {bundle.intent.pre_signed_rollback_token}</span>
+              <div
+                className={`flex items-start gap-1.5 rounded border px-2.5 py-1.5 font-mono text-[11px] ${
+                  hold_verification.rollback_ok === false
+                    ? "border-red-500 bg-red-950/60 text-red-200"
+                    : "border-red-500/40 bg-red-500/10 text-red-300"
+                }`}
+              >
+                <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {hold_verification.rollback_ok === false
+                    ? `CRITICAL: Auto-Rollback FAILED (${bundle.intent.pre_signed_rollback_token})${
+                        hold_verification.rollback_message
+                          ? ` — ${hold_verification.rollback_message}`
+                          : " — Manual operator intervention required!"
+                      }`
+                    : `Auto-Rollback Triggered (${
+                        hold_verification.rollback_ok === true ? "OK" : "executed"
+                      }) via ${bundle.intent.pre_signed_rollback_token}`}
+                </span>
               </div>
             )}
             {hold_verification.alternative_strategy && (
@@ -427,7 +524,7 @@ export function HitlProofCardPanel({
         )}
 
         {/* Optional DORA Art. 19 / Postmortem Drawer */}
-        {(postmortem || dora_report) && (
+        {(effectiveMarkdown || rawAuditPayload) && (
           <div className="mt-2.5 border-t border-slate-800 pt-2">
             <button
               type="button"
@@ -445,9 +542,43 @@ export function HitlProofCardPanel({
               )}
             </button>
             {showDoraDrawer && (
-              <pre className="mt-2 max-h-48 overflow-auto rounded border border-slate-800 bg-[#111827] p-2.5 font-mono text-[10px] leading-relaxed text-slate-300">
-                {JSON.stringify(dora_report ?? postmortem, null, 2)}
-              </pre>
+              <div className="mt-2 rounded border border-slate-800 bg-[#111827] p-2.5">
+                {effectiveMarkdown && rawAuditPayload && (
+                  <div className="mb-2 flex items-center gap-1.5 border-b border-slate-800 pb-1.5 font-mono text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setDoraTab("markdown")}
+                      className={`rounded px-2 py-0.5 ${
+                        doraTab === "markdown"
+                          ? "bg-sky-500/20 text-sky-300"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      Postmortem Markdown
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDoraTab("json")}
+                      className={`rounded px-2 py-0.5 ${
+                        doraTab === "json"
+                          ? "bg-sky-500/20 text-sky-300"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      Raw DORA JSON
+                    </button>
+                  </div>
+                )}
+                <div className="max-h-56 overflow-auto">
+                  {effectiveMarkdown && (doraTab === "markdown" || !rawAuditPayload) ? (
+                    renderPostmortemMarkdown(effectiveMarkdown)
+                  ) : (
+                    <pre className="font-mono text-[10px] leading-relaxed text-slate-300">
+                      {JSON.stringify(rawAuditPayload, null, 2)}
+                    </pre>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         )}

@@ -35,6 +35,7 @@ export interface HealthResponse {
   status: string;
   kernel: string;
   version: string;
+  environment?: string;
 }
 
 export interface ServiceNode {
@@ -182,9 +183,12 @@ export interface HoldVerification {
   poll_count?: number;
   rollback_triggered: boolean;
   rollback_ok?: boolean;
+  rollback_message?: string | null;
   alternative_strategy?: string | null;
   escalate_defect_pr?: boolean;
   failure_reasons?: string[];
+  final_metrics?: Record<string, number>;
+  downstream_checks?: Record<string, number>;
   summary: string;
 }
 
@@ -196,6 +200,7 @@ export interface IncidentRecord {
   execution_status: string;
   hold_verification?: HoldVerification | null;
   postmortem?: Record<string, unknown> | string | null;
+  postmortem_markdown?: string | null;
   dora_report?: Record<string, unknown> | null;
   created_at: string;
   snapshot?: TelemetrySnapshot;

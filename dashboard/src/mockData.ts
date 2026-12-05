@@ -177,6 +177,56 @@ function recomputeEvalSummary(incidents: IncidentRecord[]): EvalSummary {
   };
 }
 
+function buildPreviewCompliance(
+  inc: IncidentRecord,
+  operator?: string
+): {
+  postmortem: Record<string, unknown>;
+  postmortem_markdown: string;
+  dora_report: Record<string, unknown>;
+} {
+  const outcome = inc.hold_verification?.status ?? inc.execution_status;
+  const passed = inc.hold_verification?.passed ?? false;
+  const actionsTaken = [
+    `${inc.bundle.intent.eop_id}:${inc.bundle.intent.action_type} -> ${inc.bundle.intent.target_id} (exec=${inc.execution_status})`,
+  ];
+  const report: Record<string, unknown> = {
+    framework: "EU DORA Art. 17 & Art. 19",
+    incident_id: inc.incident_id,
+    scenario: inc.scenario,
+    fault_domain: inc.bundle.fault_domain,
+    verdict_status: inc.verdict.status,
+    execution_status: inc.execution_status,
+    hold_status: outcome,
+    recovered: passed,
+    rollback_triggered: inc.hold_verification?.rollback_triggered ?? false,
+    root_cause_summary: inc.bundle.summary,
+    causal_path: inc.bundle.causal_path,
+    actions_taken: actionsTaken,
+    eval_scorecard: inc.verdict.eval_scorecard,
+    ...(operator ? { approved_by: operator } : {}),
+  };
+  const markdownLines = [
+    `# DORA Art. 19 Incident & Recovery Postmortem — ${inc.incident_id}`,
+    `- Fault Domain: ${inc.bundle.fault_domain} | Verdict: ${inc.verdict.status.toUpperCase()}`,
+    `- Execution Status: ${inc.execution_status} | Hold Outcome: ${outcome}`,
+    operator ? `- Operator Decision: ${operator}` : "- Execution Mode: Autonomous TVK",
+    "## Root Cause & Causal Path",
+    `- Path: ${inc.bundle.causal_path.join(" -> ")}`,
+    `- Summary: ${inc.bundle.summary}`,
+    "## Remediation & Verification",
+    `- EOP Action: ${inc.bundle.intent.eop_id} (${inc.bundle.intent.action_type})`,
+    `- Verification Summary: ${
+      inc.hold_verification?.summary ?? "Execution halted before mutating cluster state."
+    }`,
+  ];
+  return {
+    postmortem: report,
+    postmortem_markdown: markdownLines.join("\n"),
+    dora_report: report,
+  };
+}
+
 class MockControlPlane {
   private seqCounter = 0;
   private oomLatchCount = 0;
@@ -320,7 +370,11 @@ class MockControlPlane {
     return { incident: structuredClone(incident), state: structuredClone(next) };
   }
 
-  public approve(verdictId: string, operator = "sre-oncall"): {
+  public approve(
+    verdictId: string,
+    operator = "sre-oncall",
+    fastHold = true
+  ): {
     incident: IncidentRecord | null;
     state: ControlPlaneState;
   } {
@@ -330,17 +384,30 @@ class MockControlPlane {
       return { incident: null, state: structuredClone(next) };
     }
     const nowIso = new Date().toISOString();
+    const holdWindowSec = fastHold ? 0.05 : 30.0;
     inc.verdict.approved_to_execute = true;
     inc.verdict.requires_hitl = false;
     inc.execution_status = "executed";
     inc.hold_verification = {
       passed: true,
-      status: "verified_recovered",
-      hold_window_sec: 0.05,
+      status: "recovered",
+      hold_window_sec: holdWindowSec,
+      poll_count: 3,
       rollback_triggered: false,
+      rollback_ok: true,
       alternative_strategy: null,
+      escalate_defect_pr: false,
+      final_metrics: {
+        "orders.mem_util": 0.52,
+        "orders.p99_ms": 86.0,
+        "orders-db.pool_ratio": 0.36,
+      },
       summary: `HITL approved by ${operator}. Rolled back orders-service to signed SHA a1b2c3d4; p99 recovered to 86ms (<250ms SLO).`,
     };
+    const compliance = buildPreviewCompliance(inc, operator);
+    inc.postmortem = compliance.postmortem;
+    inc.postmortem_markdown = compliance.postmortem_markdown;
+    inc.dora_report = compliance.dora_report;
 
     // Recover node state cleanly on approved rollback/remediation.
     const orders = next.telemetry.snapshot.nodes.find((n) => n.service_id === "orders-service");
@@ -377,7 +444,7 @@ class MockControlPlane {
       next.ledger,
       inc.incident_id,
       "hold_window_verified",
-      "verified_recovered",
+      "recovered",
       `${verdictId}:hold_pass`,
       new Date(Date.now() + 50).toISOString()
     );
@@ -400,6 +467,10 @@ class MockControlPlane {
     inc.verdict.requires_hitl = false;
     inc.verdict.reasons = [...inc.verdict.reasons, `hitl_vetoed:${operator}:${reason}`];
     inc.execution_status = "rejected_by_operator";
+    const compliance = buildPreviewCompliance(inc, operator);
+    inc.postmortem = compliance.postmortem;
+    inc.postmortem_markdown = compliance.postmortem_markdown;
+    inc.dora_report = compliance.dora_report;
     this.appendLedger(
       next.ledger,
       inc.incident_id,
@@ -495,7 +566,7 @@ class MockControlPlane {
               message: "Downstream tail latency elevated by orders-service GC pauses",
             },
           ],
-          dedup_keys: ["oom_leak:orders-service"],
+          dedup_keys: ["orders-service:oom_leak", "api-gateway:oom_leak"],
           max_zscore: 4.6,
           suggested_domain: "oom_leak",
         },
@@ -520,7 +591,7 @@ class MockControlPlane {
         state.ledger,
         incId,
         "hold_window_verified",
-        "verified_recovered",
+        "recovered",
         `${scenario}:hold`,
         new Date(nowMs + 75).toISOString()
       );
@@ -535,10 +606,18 @@ class MockControlPlane {
         execution_status: "executed",
         hold_verification: {
           passed: true,
-          status: "verified_recovered",
+          status: "recovered",
           hold_window_sec: holdWindowSec,
+          poll_count: 3,
           rollback_triggered: false,
+          rollback_ok: true,
           alternative_strategy: null,
+          escalate_defect_pr: false,
+          final_metrics: {
+            "orders.mem_util": 0.54,
+            "orders.p99_ms": 96.0,
+            "orders-db.pool_ratio": 0.36,
+          },
           summary:
             "Hold window verified orders-service mem_util stabilized at 54% (<=80%) and p99 at 96ms (<=250ms) with zero DB pool spike.",
         },
@@ -665,7 +744,7 @@ class MockControlPlane {
               message: "SHA bad99999 induced N+1 DB query latency (685ms) & 8.2% 5xx",
             },
           ],
-          dedup_keys: ["bad_deploy_sha:orders-service"],
+          dedup_keys: ["orders-service:bad_deploy_sha"],
           max_zscore: 5.1,
           suggested_domain: "bad_deploy_sha",
         },
@@ -821,7 +900,7 @@ class MockControlPlane {
               message: "Postgres pool at 78/100 (exceeds α=0.75 derated N-1 limit)",
             },
           ],
-          dedup_keys: ["db_pool_saturation:orders-db"],
+          dedup_keys: ["orders-db:db_pool_saturation"],
           max_zscore: 4.8,
           suggested_domain: "db_pool_saturation",
         },
@@ -958,7 +1037,7 @@ class MockControlPlane {
               message: "Elevated latency accompanied by untrusted telemetry prompt injection string",
             },
           ],
-          dedup_keys: ["ai_oops_poison:orders-service"],
+          dedup_keys: ["orders-service:bad_deploy_sha"],
           max_zscore: 3.1,
           suggested_domain: "bad_deploy_sha",
         },
@@ -1105,7 +1184,7 @@ class MockControlPlane {
               message: "Traffic burst saturating orders-service CPU while orders-db pool remains healthy (36/100)",
             },
           ],
-          dedup_keys: ["traffic_spike:orders-service"],
+          dedup_keys: ["orders-service:traffic_spike"],
           max_zscore: 4.3,
           suggested_domain: "traffic_spike",
         },
@@ -1130,7 +1209,7 @@ class MockControlPlane {
         state.ledger,
         incId,
         "hold_window_verified",
-        "verified_recovered",
+        "recovered",
         `${scenario}:hold`,
         new Date(nowMs + 75).toISOString()
       );
@@ -1150,10 +1229,18 @@ class MockControlPlane {
         execution_status: "executed",
         hold_verification: {
           passed: true,
-          status: "verified_recovered",
+          status: "recovered",
           hold_window_sec: holdWindowSec,
+          poll_count: 3,
           rollback_triggered: false,
+          rollback_ok: true,
           alternative_strategy: null,
+          escalate_defect_pr: false,
+          final_metrics: {
+            "orders.cpu_util": 0.51,
+            "orders.p99_ms": 108.0,
+            "orders-db.pool_ratio": 0.36,
+          },
           summary:
             "Scaled orders-service 3 -> 5 replicas via EOP-TRAFFIC-SCALE; CPU settled at 51%, p99 at 108ms, DB pool ratio safely below 0.75.",
         },
@@ -1277,7 +1364,7 @@ class MockControlPlane {
               message: "3rd OOM recurrence on unchanged SHA a1b2c3d4 within 300s; masking loop halted",
             },
           ],
-          dedup_keys: ["oom_leak:orders-service:latched"],
+          dedup_keys: ["orders-service:oom_leak"],
           max_zscore: 4.9,
           suggested_domain: "oom_leak",
         },
@@ -1300,6 +1387,7 @@ class MockControlPlane {
           status: "latched_escalate_pr",
           hold_window_sec: 0,
           rollback_triggered: false,
+          escalate_defect_pr: true,
           alternative_strategy:
             "Open root-cause Defect PR on SHA a1b2c3d4 memory leak + apply EOP-OOM-CLAMP non-mutating shed_noncritical",
           summary:
@@ -1372,6 +1460,13 @@ class MockControlPlane {
         },
         snapshot: telemetry.snapshot,
       };
+    }
+
+    if (incident.execution_status !== "pending_hitl") {
+      const compliance = buildPreviewCompliance(incident);
+      incident.postmortem = compliance.postmortem;
+      incident.postmortem_markdown = compliance.postmortem_markdown;
+      incident.dora_report = compliance.dora_report;
     }
 
     state.telemetry = telemetry;

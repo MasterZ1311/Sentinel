@@ -14,9 +14,13 @@ import type {
 
 const TOKEN_STORAGE_KEY = "sentinel_cp_token";
 
+function getSessionStorage(): Storage | undefined {
+  return (globalThis as { sessionStorage?: Storage }).sessionStorage;
+}
+
 export function loadControlPlaneToken(): string {
   try {
-    return window.sessionStorage.getItem(TOKEN_STORAGE_KEY) || "";
+    return getSessionStorage()?.getItem(TOKEN_STORAGE_KEY) || "";
   } catch {
     return "";
   }
@@ -24,10 +28,12 @@ export function loadControlPlaneToken(): string {
 
 export function saveControlPlaneToken(token: string): void {
   try {
+    const storage = getSessionStorage();
+    if (!storage) return;
     if (token) {
-      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+      storage.setItem(TOKEN_STORAGE_KEY, token);
     } else {
-      window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      storage.removeItem(TOKEN_STORAGE_KEY);
     }
   } catch {
     // Ignore storage unavailability
@@ -42,10 +48,10 @@ function buildAuthHeaders(controlPlaneToken?: string): Record<string, string> {
 async function fetchJson<T>(
   url: string,
   options: RequestInit = {},
-  timeoutMs = 3500
+  timeoutMs = 5000
 ): Promise<T> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, {
       ...options,
@@ -62,7 +68,10 @@ async function fetchJson<T>(
         const body = (await response.json()) as { detail?: string; message?: string };
         const raw = body.detail || body.message;
         if (raw) {
-          detail = response.status === 401 || response.status === 403 ? `HTTP ${response.status}: ${raw}` : raw;
+          detail =
+            response.status === 401 || response.status === 403 || response.status === 429
+              ? `HTTP ${response.status}: ${raw}`
+              : raw;
         }
       } catch {
         // Ignore parse failures on non-JSON error payloads
@@ -71,11 +80,14 @@ async function fetchJson<T>(
     }
     return (await response.json()) as T;
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 }
 
-export async function fetchControlPlaneState(): Promise<ControlPlaneState> {
+export async function fetchControlPlaneState(
+  controlPlaneToken?: string
+): Promise<ControlPlaneState> {
+  const authHeaders = buildAuthHeaders(controlPlaneToken);
   const [
     health,
     telemetry,
@@ -86,14 +98,18 @@ export async function fetchControlPlaneState(): Promise<ControlPlaneState> {
     eops,
     extensions,
   ] = await Promise.all([
-    fetchJson<HealthResponse>("/health", {}, 3000),
-    fetchJson<TelemetrySnapshotPayload>("/api/v1/telemetry/snapshot", {}, 3500),
-    fetchJson<IncidentRecord[]>("/api/v1/incidents", {}, 3500),
-    fetchJson<EvalSummary>("/api/v1/eval-summary", {}, 3000),
-    fetchJson<PoEMLedgerEntry[]>("/api/v1/ledger", {}, 3500),
-    fetchJson<LedgerVerifyResult>("/api/v1/ledger/verify", {}, 3000),
-    fetchJson<SymptomEOP[]>("/api/v1/eops", {}, 3000),
-    fetchJson<ExtensionsSummary>("/api/v1/extensions", {}, 3000),
+    fetchJson<HealthResponse>("/health", {}, 5000),
+    fetchJson<TelemetrySnapshotPayload>(
+      "/api/v1/telemetry/snapshot",
+      { headers: authHeaders },
+      6000
+    ),
+    fetchJson<IncidentRecord[]>("/api/v1/incidents", { headers: authHeaders }, 6000),
+    fetchJson<EvalSummary>("/api/v1/eval-summary", { headers: authHeaders }, 5000),
+    fetchJson<PoEMLedgerEntry[]>("/api/v1/ledger", { headers: authHeaders }, 6000),
+    fetchJson<LedgerVerifyResult>("/api/v1/ledger/verify", { headers: authHeaders }, 5000),
+    fetchJson<SymptomEOP[]>("/api/v1/eops", { headers: authHeaders }, 5000),
+    fetchJson<ExtensionsSummary>("/api/v1/extensions", { headers: authHeaders }, 5000),
   ]);
 
   return {
@@ -120,7 +136,7 @@ export async function triggerDemoScenario(
       headers: buildAuthHeaders(controlPlaneToken),
       body: JSON.stringify({ scenario, fast_hold: fastHold }),
     },
-    fastHold ? 15000 : 45000
+    fastHold ? 25000 : 75000
   );
 }
 
@@ -140,16 +156,17 @@ export async function resetDemoSandbox(
 export async function approveHitlIncident(
   verdictId: string,
   operator = "sre-oncall",
-  controlPlaneToken?: string
+  controlPlaneToken?: string,
+  fastHold = true
 ): Promise<IncidentRecord> {
   return fetchJson<IncidentRecord>(
     `/api/v1/incidents/${encodeURIComponent(verdictId)}/approve`,
     {
       method: "POST",
       headers: buildAuthHeaders(controlPlaneToken),
-      body: JSON.stringify({ operator }),
+      body: JSON.stringify({ operator, fast_hold: fastHold }),
     },
-    45000
+    fastHold ? 25000 : 75000
   );
 }
 
