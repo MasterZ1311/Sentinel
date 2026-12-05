@@ -69,7 +69,7 @@ export function EvalScorecardPanel({
           <div className="text-xs font-medium text-slate-200">
             Deterministic Kernel Eval Score
           </div>
-          <div className="mt-0.5 whitespace-nowrap font-mono text-[11px] text-slate-400">
+          <div className="mt-0.5 font-mono text-[11px] text-slate-400 sm:whitespace-nowrap">
             S = 0.30·C + 0.20·G + 0.25·T + 0.25·N1
           </div>
           <div className="mt-0.5 text-[11px] text-slate-400">
