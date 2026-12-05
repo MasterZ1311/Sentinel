@@ -106,7 +106,7 @@ export function App() {
         if (firstProbeRef.current) {
           setStatusBanner({
             tone: "success",
-            text: `Connected to live ${next.health.kernel} (v${next.health.version}).`,
+            text: `Connected to ${next.health.kernel} v${next.health.version} (${next.health.environment || "runtime"}).`,
           });
         }
       } catch {
@@ -114,7 +114,7 @@ export function App() {
         if (firstProbeRef.current) {
           setStatusBanner({
             tone: "warn",
-            text: "Backend control plane unreachable — running interactive Offline Preview mode (deterministic Layer 0–3 simulator).",
+            text: "Control plane unreachable; running interactive Offline Preview simulator.",
           });
         }
       } finally {
@@ -170,7 +170,7 @@ export function App() {
               : "error",
           text: `${scenario} -> ${inc.verdict.status.toUpperCase()} (${inc.verdict.verified_latency_ms.toFixed(
             2
-          )}ms TVK) · exec=${inc.execution_status}`,
+          )}ms TVK, exec=${inc.execution_status})`,
         });
       } catch (err) {
         const rawMsg = err instanceof Error ? err.message : "Failed to trigger scenario";
@@ -199,7 +199,7 @@ export function App() {
           : "error",
       text: `[Preview] ${scenario} -> ${incident.verdict.status.toUpperCase()} (${incident.verdict.verified_latency_ms.toFixed(
         2
-      )}ms TVK) · exec=${incident.execution_status}`,
+      )}ms TVK, exec=${incident.execution_status})`,
     });
     setBusyScenario(null);
   };
@@ -297,7 +297,7 @@ export function App() {
         setSelectedIncidentId(updated.incident_id);
         setStatusBanner({
           tone: "warn",
-          text: `HITL vetoed by ${operator} (${updated.execution_status}) — logged to PoEM ledger.`,
+          text: `HITL vetoed by ${operator} (${updated.execution_status}); logged to PoEM ledger.`,
         });
       } catch (err) {
         const rawMsg = err instanceof Error ? err.message : "Reject failed";
@@ -323,7 +323,7 @@ export function App() {
     }
     setStatusBanner({
       tone: "warn",
-      text: `[Preview] HITL vetoed by ${operator} — recorded in PoEM ledger.`,
+      text: `[Preview] HITL vetoed by ${operator}; logged to PoEM ledger.`,
     });
     setIsHitlActionPending(false);
   };
@@ -347,8 +347,10 @@ export function App() {
     return Math.max(0, (nowMs - capturedMs) / 1000);
   }, [isLive, nowMs, state.telemetry.snapshot.captured_at]);
 
+  const isProdMode = isLive && state.health.environment === "prod";
+
   return (
-    <div className="min-h-screen bg-[#090D16] text-slate-100">
+    <div className="min-h-screen bg-[#0B0F15] text-slate-100">
       <HeaderBar
         isLive={isLive}
         health={state.health}
@@ -374,21 +376,19 @@ export function App() {
       />
 
       <main className="mx-auto max-w-[1640px] space-y-4 px-4 py-4 sm:px-6">
-        {/* Panel 6: Reproducible Fault & AI Oops Demo Bar */}
         <DemoControlBar
+          isProdMode={isProdMode}
           busyScenario={busyScenario}
           statusBanner={statusBanner}
           onTrigger={(scenario) => void handleTriggerScenario(scenario)}
           onReset={() => void handleResetSandbox()}
         />
 
-        {/* Panel 1: Infrastructure & Topology Health */}
         <TopologyHealthPanel
           snapshot={state.telemetry.snapshot}
           activeIncident={selectedIncident}
         />
 
-        {/* Panel 2 & Panel 3: Causal Span Trace + 3-Line HITL Proof Card */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           <div className="lg:col-span-6">
             <IncidentCausalPanel
@@ -398,6 +398,7 @@ export function App() {
               snapshot={state.telemetry.snapshot}
               anomalyReport={state.telemetry.anomaly_report}
               cachedSpansByIncident={cachedSpansByIncident}
+              isProdMode={isProdMode}
             />
           </div>
           <div className="lg:col-span-6">

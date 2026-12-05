@@ -5,10 +5,11 @@ export default {
     extend: {
       colors: {
         ops: {
-          canvas: "#090D16",
-          card: "#111827",
-          elevated: "#0F1623",
-          border: "#1F2937",
+          canvas: "#0B0F15",
+          surface: "#10151E",
+          inset: "#0D121A",
+          elevated: "#161D29",
+          border: "#1E2634",
           verified: "#10B981",
           hitl: "#F59E0B",
           fault: "#EF4444",
@@ -17,16 +18,16 @@ export default {
       },
       fontFamily: {
         sans: [
-          "Inter",
+          '"IBM Plex Sans"',
           "ui-sans-serif",
           "system-ui",
           "-apple-system",
           "BlinkMacSystemFont",
-          "Segoe UI",
+          '"Segoe UI"',
           "sans-serif",
         ],
         mono: [
-          "JetBrains Mono",
+          '"IBM Plex Mono"',
           "ui-monospace",
           "SFMono-Regular",
           "Menlo",

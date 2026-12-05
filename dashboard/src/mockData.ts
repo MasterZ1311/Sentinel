@@ -207,7 +207,7 @@ function buildPreviewCompliance(
     ...(operator ? { approved_by: operator } : {}),
   };
   const markdownLines = [
-    `# DORA Art. 19 Incident & Recovery Postmortem — ${inc.incident_id}`,
+    `# DORA Art. 19 Incident & Recovery Postmortem (${inc.incident_id})`,
     `- Fault Domain: ${inc.bundle.fault_domain} | Verdict: ${inc.verdict.status.toUpperCase()}`,
     `- Execution Status: ${inc.execution_status} | Hold Outcome: ${outcome}`,
     operator ? `- Operator Decision: ${operator}` : "- Execution Mode: Autonomous TVK",

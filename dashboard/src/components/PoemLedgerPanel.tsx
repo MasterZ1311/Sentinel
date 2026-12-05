@@ -27,12 +27,12 @@ export function PoemLedgerPanel({
   );
 
   return (
-    <section className="flex h-full flex-col rounded-xl border border-slate-800 bg-[#111827] p-4 shadow-lg shadow-black/25">
+    <section className="flex h-full flex-col rounded-lg border border-[#1E2634] bg-[#10151E] p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Link2 className="h-4 w-4 text-emerald-400" />
           <h2 className="text-sm font-semibold text-slate-100">
-            PoEM Tamper-Evident Incident Timeline (§3.4–3.6)
+            PoEM Hash-Chained Audit Ledger
           </h2>
         </div>
 
@@ -40,11 +40,12 @@ export function PoemLedgerPanel({
           {selectedIncidentId && (
             <button
               type="button"
+              aria-pressed={filterSelected}
               onClick={() => setFilterSelected((prev) => !prev)}
-              className={`rounded border px-2 py-0.5 font-mono text-[10px] transition ${
+              className={`rounded border px-2 py-1 font-mono text-[11px] transition-colors duration-150 ${
                 filterSelected
                   ? "border-sky-400/50 bg-sky-500/15 text-sky-200"
-                  : "border-slate-700 bg-[#090D16] text-slate-400 hover:text-slate-200"
+                  : "border-[#1E2634] bg-[#0D121A] text-slate-300 hover:border-slate-600"
               }`}
             >
               {filterSelected ? `Incident: ${selectedIncidentId}` : "All Events"}
@@ -53,15 +54,16 @@ export function PoemLedgerPanel({
 
           <button
             type="button"
+            aria-pressed={!chronologicalAsc}
             onClick={() => setChronologicalAsc((prev) => !prev)}
-            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#090D16] px-2 py-0.5 font-mono text-[10px] text-slate-300 transition hover:border-slate-500"
+            className="inline-flex items-center gap-1 rounded border border-[#1E2634] bg-[#0D121A] px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors duration-150 hover:border-slate-500"
           >
             <ArrowDownUp className="h-3 w-3" />
-            {chronologicalAsc ? "Chronological ↑" : "Newest First ↓"}
+            <span>{chronologicalAsc ? "Oldest First" : "Newest First"}</span>
           </button>
 
           <span
-            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+            className={`inline-flex items-center gap-1 rounded border px-2 py-1 font-mono text-[11px] font-semibold ${
               verifyResult.chain_valid
                 ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
                 : "border-red-500/50 bg-red-500/15 text-red-300"
@@ -72,7 +74,7 @@ export function PoemLedgerPanel({
             ) : (
               <ShieldAlert className="h-3.5 w-3.5 text-red-400" />
             )}
-            {verifyResult.chain_valid ? "CHAIN VERIFIED" : "TAMPER ALERT"}
+            {verifyResult.chain_valid ? "Chain Verified" : "Tamper Alert"}
           </span>
         </div>
       </div>
@@ -83,19 +85,19 @@ export function PoemLedgerPanel({
         </div>
       )}
 
-      <div className="flex-1 overflow-auto rounded-lg border border-slate-800 bg-[#090D16]">
+      <div className="flex-1 overflow-auto rounded-md border border-[#1E2634] bg-[#0D121A]">
         {ordered.length === 0 ? (
           <div className="flex h-44 flex-col items-center justify-center p-6 text-center">
-            <p className="font-mono text-xs text-slate-400">
-              PoEM SQLite WAL Ledger Ready — Genesis Anchor {"0".repeat(12)}...
+            <p className="font-mono text-xs text-slate-300">
+              Genesis Anchor {"0".repeat(12)}...
             </p>
-            <p className="mt-1 text-[11px] text-slate-500">
-              Verified kernel verdicts, dry-runs, HITL signatures, and auto-rollbacks append cryptographically chained rows here.
+            <p className="mt-1.5 max-w-md text-xs text-slate-400">
+              Verified verdicts, dry runs, HITL decisions, and rollbacks append HMAC-chained entries to SQLite WAL here.
             </p>
           </div>
         ) : (
           <table className="w-full border-collapse text-left font-mono text-[11px]">
-            <thead className="sticky top-0 border-b border-slate-800 bg-[#0F1623] text-[10px] uppercase tracking-wider text-slate-400">
+            <thead className="sticky top-0 border-b border-[#1E2634] bg-[#161D29] text-[11px] font-sans font-medium text-slate-300">
               <tr>
                 <th className="px-2.5 py-2">Seq</th>
                 <th className="px-2.5 py-2">UTC Time</th>
@@ -103,10 +105,10 @@ export function PoemLedgerPanel({
                 <th className="px-2.5 py-2">Event</th>
                 <th className="px-2.5 py-2">Status</th>
                 <th className="px-2.5 py-2">CPB SHA-256</th>
-                <th className="px-2.5 py-2">HMAC Link (prev → entry)</th>
+                <th className="px-2.5 py-2">HMAC Link (prev to entry)</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70 tabular-nums">
+            <tbody className="divide-y divide-[#1E2634] tabular-nums">
               {ordered.map((row) => {
                 const statusMeta = getVerdictMeta(row.verdict_status);
                 const isSelectedRow = row.incident_id === selectedIncidentId;
@@ -115,12 +117,12 @@ export function PoemLedgerPanel({
                     key={`${row.seq}-${row.entry_hmac.slice(0, 8)}`}
                     className={
                       isSelectedRow
-                        ? "bg-sky-500/[0.06] hover:bg-sky-500/10"
-                        : "hover:bg-slate-800/40"
+                        ? "bg-sky-500/[0.08] hover:bg-sky-500/15"
+                        : "hover:bg-[#161D29]"
                     }
                   >
                     <td className="px-2.5 py-2 font-semibold text-slate-200">#{row.seq}</td>
-                    <td className="whitespace-nowrap px-2.5 py-2 text-slate-400">
+                    <td className="whitespace-nowrap px-2.5 py-2 text-slate-300">
                       {formatUtcTime(row.timestamp)}
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-2 text-sky-300">
@@ -131,7 +133,7 @@ export function PoemLedgerPanel({
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-2">
                       <span
-                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${statusMeta.badgeClass}`}
+                        className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${statusMeta.badgeClass}`}
                       >
                         {row.verdict_status}
                       </span>
@@ -143,8 +145,8 @@ export function PoemLedgerPanel({
                       className="whitespace-nowrap px-2.5 py-2 text-slate-300"
                       title={`prev=${row.prev_hmac}\nentry=${row.entry_hmac}`}
                     >
-                      <span className="text-slate-500">{shortHash(row.prev_hmac, 6, 0)}</span>
-                      <span className="mx-1 text-emerald-500">→</span>
+                      <span className="text-slate-400">{shortHash(row.prev_hmac, 6, 0)}</span>
+                      <span className="mx-1.5 text-emerald-400">-&gt;</span>
                       <span className="text-emerald-300">{shortHash(row.entry_hmac, 6, 4)}</span>
                     </td>
                   </tr>

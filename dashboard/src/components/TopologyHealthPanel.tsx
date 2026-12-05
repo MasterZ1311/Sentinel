@@ -15,25 +15,25 @@ const TONE_STYLES: Record<
   { border: string; dot: string; badge: string; stroke: string; fill: string }
 > = {
   healthy: {
-    border: "border-slate-800 hover:border-emerald-500/40",
+    border: "border-[#1E2634] hover:border-emerald-500/40",
     dot: "bg-emerald-400",
-    badge: "bg-emerald-500/15 text-emerald-400 border-emerald-500/35",
+    badge: "bg-emerald-500/15 text-emerald-300 border-emerald-500/35",
     stroke: "#10B981",
-    fill: "rgba(16, 185, 129, 0.10)",
+    fill: "rgba(16, 185, 129, 0.08)",
   },
   warning: {
     border: "border-amber-500/45",
     dot: "bg-amber-400",
     badge: "bg-amber-500/15 text-amber-300 border-amber-500/40",
     stroke: "#F59E0B",
-    fill: "rgba(245, 158, 11, 0.12)",
+    fill: "rgba(245, 158, 11, 0.10)",
   },
   critical: {
     border: "border-red-500/55",
-    dot: "bg-red-400 animate-pulse",
+    dot: "bg-red-400",
     badge: "bg-red-500/15 text-red-300 border-red-500/45",
     stroke: "#EF4444",
-    fill: "rgba(239, 68, 68, 0.14)",
+    fill: "rgba(239, 68, 68, 0.12)",
   },
 };
 
@@ -41,7 +41,7 @@ function nodeIcon(nodeType: ServiceNode["node_type"]) {
   if (nodeType === "gateway") return <Globe className="h-4 w-4 text-sky-400" />;
   if (nodeType === "database") return <Database className="h-4 w-4 text-amber-400" />;
   if (nodeType === "cache") return <HardDrive className="h-4 w-4 text-emerald-400" />;
-  return <Server className="h-4 w-4 text-indigo-400" />;
+  return <Server className="h-4 w-4 text-sky-400" />;
 }
 
 function isCausalEdge(source: string, target: string, causalPath: string[]): boolean {
@@ -74,41 +74,44 @@ export function TopologyHealthPanel({
   const symptomId = activeIncident?.bundle.symptom_service_id;
 
   return (
-    <section className="rounded-xl border border-slate-800 bg-[#111827] p-4 shadow-lg shadow-black/25">
+    <section className="rounded-lg border border-[#1E2634] bg-[#10151E] p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Layers className="h-4 w-4 text-emerald-400" />
           <h2 className="text-sm font-semibold text-slate-100">
-            Infrastructure &amp; Topology Health (§3.1)
+            Service Topology &amp; Capacity
           </h2>
         </div>
         <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-slate-400 tabular-nums">
           <span>snap: {snapshot.snapshot_id}</span>
           <span>captured: {formatUtcTime(snapshot.captured_at)}</span>
-          <span className="inline-flex items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-amber-300">
-            N-1 Derating α = 0.75
+          <span
+            title="Power-Grid N-1 safety rule: post-remediation projected load must stay at or below 75% of asset capacity"
+            className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-amber-300"
+          >
+            N-1 Limit: load &lt;= 0.75 * cap
           </span>
         </div>
       </div>
 
       {/* Directed Dependency Topology Graph */}
-      <div className="mb-4 overflow-x-auto rounded-lg border border-slate-800/90 bg-[#090D16] p-3">
+      <div className="mb-4 overflow-x-auto rounded-md border border-[#1E2634] bg-[#0D121A] p-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-          <span className="font-mono uppercase tracking-wider text-slate-400">
-            Live Service Dependency Flow ({sortedNodes.length} nodes)
+          <span className="font-medium text-slate-300">
+            Dependency Graph ({sortedNodes.length} services)
           </span>
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-emerald-400" /> Healthy
             </span>
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-amber-400" /> Degraded / HITL
             </span>
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-red-400" /> Fault / N-1 Risk
             </span>
             {causalPath.length > 0 && (
-              <span className="inline-flex items-center gap-1 font-mono text-amber-300">
+              <span className="inline-flex items-center gap-1.5 font-mono text-amber-300">
                 <span className="inline-block h-0.5 w-3 bg-amber-400" /> Causal Path
               </span>
             )}
@@ -150,7 +153,6 @@ export function TopologyHealthPanel({
             </marker>
           </defs>
 
-          {/* Edges */}
           {layout.edges.map((edgeLayout) => {
             const highlighted = isCausalEdge(edgeLayout.from, edgeLayout.to, causalPath);
             return (
@@ -159,7 +161,7 @@ export function TopologyHealthPanel({
                   d={edgeLayout.path}
                   fill="none"
                   stroke={highlighted ? "#F59E0B" : "#334155"}
-                  strokeWidth={highlighted ? 2.6 : 1.75}
+                  strokeWidth={highlighted ? 2.4 : 1.6}
                   strokeDasharray={highlighted || edgeLayout.isFeedback ? "6 4" : undefined}
                   markerEnd={highlighted ? "url(#arrow-causal)" : "url(#arrow-normal)"}
                 />
@@ -167,7 +169,6 @@ export function TopologyHealthPanel({
             );
           })}
 
-          {/* Nodes */}
           {sortedNodes.map((node) => {
             const pt = layout.coords[node.service_id];
             if (!pt) return null;
@@ -192,15 +193,15 @@ export function TopologyHealthPanel({
                 <rect
                   width={layout.nodeWidth}
                   height={layout.nodeHeight}
-                  rx={8}
-                  fill="#111827"
+                  rx={6}
+                  fill="#10151E"
                   stroke={styles.stroke}
-                  strokeWidth={isRoot || isSymptom ? 2.2 : 1.4}
+                  strokeWidth={isRoot || isSymptom ? 2.0 : 1.25}
                 />
                 <rect
                   width={layout.nodeWidth}
                   height={layout.nodeHeight}
-                  rx={8}
+                  rx={6}
                   fill={styles.fill}
                 />
                 <circle cx={14} cy={19} r={4} fill={styles.stroke} />
@@ -210,19 +211,31 @@ export function TopologyHealthPanel({
                   fill="#F8FAFC"
                   fontSize={12}
                   fontWeight={600}
-                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                  fontFamily='"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
                 >
                   {labelId}
                 </text>
-                <text x={14} y={42} fill="#94A3B8" fontSize={10} fontFamily="ui-monospace, monospace">
-                  {`rep ${node.healthy_replicas}/${node.replicas} · p99 ${Math.round(
+                <text
+                  x={14}
+                  y={42}
+                  fill="#94A3B8"
+                  fontSize={10.5}
+                  fontFamily='"IBM Plex Mono", ui-monospace, monospace'
+                >
+                  {`rep ${node.healthy_replicas}/${node.replicas} | p99 ${Math.round(
                     node.p99_latency_ms
                   )}ms`}
                 </text>
-                <text x={14} y={59} fill="#CBD5E1" fontSize={10} fontFamily="ui-monospace, monospace">
+                <text
+                  x={14}
+                  y={59}
+                  fill="#CBD5E1"
+                  fontSize={10.5}
+                  fontFamily='"IBM Plex Mono", ui-monospace, monospace'
+                >
                   {node.node_type === "database" || node.node_type === "cache"
                     ? `pool ${node.active_connections}/${node.max_connections} (${poolPct}%)`
-                    : `mem ${Math.round(node.mem_util * 100)}% · err ${(
+                    : `mem ${Math.round(node.mem_util * 100)}% | err ${(
                         node.error_rate * 100
                       ).toFixed(1)}%`}
                 </text>
@@ -231,17 +244,17 @@ export function TopologyHealthPanel({
                     <rect
                       width={50}
                       height={15}
-                      rx={4}
+                      rx={3}
                       fill={isRoot ? "#EF4444" : "#F59E0B"}
                     />
                     <text
                       x={25}
                       y={10.5}
                       textAnchor="middle"
-                      fill="#090D16"
+                      fill="#0B0F15"
                       fontSize={8.5}
                       fontWeight={700}
-                      fontFamily="ui-monospace, monospace"
+                      fontFamily='"IBM Plex Mono", ui-monospace, monospace'
                     >
                       {isRoot ? "ROOT" : "SYMPTOM"}
                     </text>
@@ -253,7 +266,7 @@ export function TopologyHealthPanel({
         </svg>
       </div>
 
-      {/* 4 Service Cards Grid */}
+      {/* Service Node Telemetry Strip */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         {sortedNodes.map((node) => {
           const tone = classifyNodeHealth(node);
@@ -266,9 +279,8 @@ export function TopologyHealthPanel({
           return (
             <div
               key={node.service_id}
-              className={`rounded-lg border bg-[#090D16] p-3 transition ${styles.border}`}
+              className={`rounded-md border bg-[#0D121A] p-3 transition-colors duration-150 ${styles.border}`}
             >
-              {/* Card Header */}
               <div className="mb-2.5 flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
                   {nodeIcon(node.node_type)}
@@ -279,40 +291,39 @@ export function TopologyHealthPanel({
                       </span>
                       <span className={`h-2 w-2 rounded-full ${styles.dot}`} />
                     </div>
-                    <span className="text-[10px] uppercase tracking-wider text-slate-400">
+                    <span className="text-[11px] uppercase tracking-wide text-slate-400">
                       {node.node_type}
                     </span>
                   </div>
                 </div>
 
-                {/* Git SHA Badge */}
                 <span
                   title="Running Git SHA / Artifact Tag"
-                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px] font-medium ${
                     badSha
                       ? "border-red-500/50 bg-red-500/15 text-red-300"
-                      : "border-slate-700 bg-slate-800/80 text-slate-300"
+                      : "border-[#1E2634] bg-[#10151E] text-slate-300"
                   }`}
                 >
-                  <GitBranch className="h-2.5 w-2.5" />
+                  <GitBranch className="h-3 w-3" />
                   {node.current_git_sha}
                 </span>
               </div>
 
-              {/* Key Telemetry Row */}
-              <div className="mb-2.5 grid grid-cols-3 gap-1.5 rounded-md border border-slate-800/80 bg-[#111827] p-2 text-center">
+              {/* Key Latency / Replica / Error Figures */}
+              <div className="mb-3 grid grid-cols-3 gap-2 border-y border-[#1E2634] py-2 text-center">
                 <div>
-                  <div className="text-[10px] text-slate-400">Replicas</div>
+                  <div className="text-[11px] text-slate-400">Replicas</div>
                   <div
                     className={`font-mono text-xs font-semibold tabular-nums ${
-                      node.healthy_replicas < node.replicas ? "text-amber-400" : "text-emerald-400"
+                      node.healthy_replicas < node.replicas ? "text-amber-300" : "text-slate-100"
                     }`}
                   >
                     {node.healthy_replicas}/{node.replicas}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-slate-400">p99 Lat</div>
+                  <div className="text-[11px] text-slate-400">p99 Lat</div>
                   <div
                     className={`font-mono text-xs font-semibold tabular-nums ${
                       node.p99_latency_ms > 250 ? "text-red-400" : "text-slate-100"
@@ -322,7 +333,7 @@ export function TopologyHealthPanel({
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-slate-400">5xx Err</div>
+                  <div className="text-[11px] text-slate-400">5xx Err</div>
                   <div
                     className={`font-mono text-xs font-semibold tabular-nums ${
                       node.error_rate > 0.03 ? "text-red-400" : "text-slate-100"
@@ -333,10 +344,10 @@ export function TopologyHealthPanel({
                 </div>
               </div>
 
-              {/* CPU & Memory Gauges */}
+              {/* CPU, Memory & Connection Pool Bars */}
               <div className="space-y-2">
                 <div>
-                  <div className="mb-0.5 flex items-center justify-between text-[11px]">
+                  <div className="mb-1 flex items-center justify-between text-[11px]">
                     <span className="inline-flex items-center gap-1 text-slate-400">
                       <Cpu className="h-3 w-3" /> CPU
                     </span>
@@ -348,9 +359,9 @@ export function TopologyHealthPanel({
                       {formatPct(node.cpu_util, 0)}
                     </span>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1E2634]">
                     <div
-                      className={`h-full transition-all duration-300 ${
+                      className={`h-full transition-all duration-200 ${
                         node.cpu_util > 0.85
                           ? "bg-red-500"
                           : node.cpu_util > 0.7
@@ -363,19 +374,19 @@ export function TopologyHealthPanel({
                 </div>
 
                 <div>
-                  <div className="mb-0.5 flex items-center justify-between text-[11px]">
+                  <div className="mb-1 flex items-center justify-between text-[11px]">
                     <span className="text-slate-400">Memory</span>
                     <span
                       className={`font-mono tabular-nums ${
-                        node.mem_util > 0.8 ? "text-red-400 font-semibold" : "text-slate-200"
+                        node.mem_util > 0.8 ? "font-semibold text-red-400" : "text-slate-200"
                       }`}
                     >
                       {formatPct(node.mem_util, 0)}
                     </span>
                   </div>
-                  <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#1E2634]">
                     <div
-                      className={`h-full transition-all duration-300 ${
+                      className={`h-full transition-all duration-200 ${
                         node.mem_util > 0.8
                           ? "bg-red-500"
                           : node.mem_util > 0.7
@@ -387,11 +398,10 @@ export function TopologyHealthPanel({
                   </div>
                 </div>
 
-                {/* Connection Pool Bar with explicit alpha=0.75 Derated N-1 Threshold Marker */}
                 <div>
-                  <div className="mb-0.5 flex items-center justify-between text-[11px]">
+                  <div className="mb-1 flex items-center justify-between text-[11px]">
                     <span className="text-slate-400">
-                      {node.node_type === "database" ? "DB Pool Saturation" : "Conn Pool"}
+                      {node.node_type === "database" ? "DB Pool" : "Conn Pool"}
                     </span>
                     <span
                       className={`font-mono tabular-nums ${
@@ -406,11 +416,11 @@ export function TopologyHealthPanel({
                     </span>
                   </div>
                   <div
-                    className="relative h-2 w-full rounded-full bg-slate-800"
-                    title="Vertical tick at 75% shows N-1 α=0.75 derated safety limit"
+                    className="relative h-2 w-full rounded-full bg-[#1E2634]"
+                    title="Vertical marker at 75% shows N-1 alpha=0.75 derated safety ceiling"
                   >
                     <div
-                      className={`h-full rounded-full transition-all duration-300 ${
+                      className={`h-full rounded-full transition-all duration-200 ${
                         poolRatio >= 0.75
                           ? "bg-red-500"
                           : poolRatio > 0.65
@@ -419,16 +429,15 @@ export function TopologyHealthPanel({
                       }`}
                       style={{ width: `${poolPct}%` }}
                     />
-                    {/* Alpha=0.75 Derated Limit Marker */}
                     <div
-                      className="absolute -top-0.5 h-3 w-0.5 bg-amber-300 shadow-[0_0_6px_rgba(251,191,36,0.9)]"
+                      className="absolute -top-0.5 h-3 w-0.5 bg-amber-300"
                       style={{ left: "75%" }}
                     />
                   </div>
                   {node.node_type === "database" && (
-                    <div className="mt-0.5 flex justify-between font-mono text-[9px] text-slate-500">
+                    <div className="mt-1 flex justify-between font-mono text-[11px] text-slate-400">
                       <span>0%</span>
-                      <span className="text-amber-400/90">▲ α=0.75 limit (75)</span>
+                      <span className="text-amber-300">alpha=0.75 ceiling</span>
                       <span>100%</span>
                     </div>
                   )}

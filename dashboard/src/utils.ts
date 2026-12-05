@@ -14,14 +14,14 @@ const VERDICT_META_MAP: Record<VerdictStatus, VerdictMeta> = {
     badgeClass: "bg-emerald-500/15 text-emerald-400 border-emerald-500/40",
     borderClass: "border-emerald-500/40",
     textClass: "text-emerald-400",
-    description: "All 5 TVK proof obligations satisfied — Pre-certified EOP authorized",
+    description: "All 5 TVK proof obligations satisfied; pre-certified EOP authorized",
   },
   awaiting_hitl: {
     label: "AWAITING_HITL",
     badgeClass: "bg-amber-500/15 text-amber-400 border-amber-500/40",
     borderClass: "border-amber-500/40",
     textClass: "text-amber-400",
-    description: "Proof checks passed — EOP requires 1-Click Human-in-the-Loop signature",
+    description: "Proof checks passed; EOP requires 1-Click Human-in-the-Loop signature",
   },
   rejected_taint: {
     label: "REJECTED_TAINT",

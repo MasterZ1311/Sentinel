@@ -5,9 +5,21 @@
 @layer base {
   html,
   body {
-    background-color: #090D16;
-    color: #F1F5F9;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: #0b0f15;
+    color: #f1f5f9;
+    overflow-x: clip;
+    caret-color: #38bdf8;
+    font-feature-settings: "cv02", "cv03", "cv04";
+  }
+
+  ::selection {
+    background-color: rgba(16, 185, 129, 0.25);
+    color: #d1fae5;
+  }
+
+  :focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
   }
 
   .tabular-nums {
@@ -15,18 +27,29 @@
   }
 }
 
-/* Crisp dark scrollbars for ops tables and span traces */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Dark graphite scrollbars tuned for dense telemetry tables */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #090D16;
+  background: #0b0f15;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1F2937;
+  background: #1e2634;
   border-radius: 4px;
 }
 
