@@ -14,7 +14,7 @@ import {
 import { mockControlPlane } from "../src/mockData.ts";
 import { computeTopologyLayout } from "../src/topologyLayout.ts";
 import type { ServiceEdge, ServiceNode } from "../src/types";
-import { classifyNodeHealth, containsTaintMarker, getVerdictMeta } from "../src/utils.ts";
+import { classifyNodeHealth, containsTaintMarker, getVerdictMeta, shortHash } from "../src/utils.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = path.resolve(__dirname, "../src");
@@ -307,5 +307,10 @@ describe("UI Utility Guards", () => {
     assert.equal(containsTaintMarker("orders-db; rm -rf /"), true);
     assert.equal(containsTaintMarker("orders-service"), false);
     assert.equal(getVerdictMeta("rejected_n1").label, "REJECTED_N1");
+
+    const h64 = `${"0".repeat(60)}ffff`;
+    assert.equal(shortHash(h64, 4, 0), "0000...");
+    assert.equal(shortHash(h64, 4, 4), "0000...ffff");
+    assert.equal(shortHash("", 4, 4), "—");
   });
 });

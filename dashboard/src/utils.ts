@@ -94,6 +94,10 @@ export function formatPct(ratio: number | undefined | null, digits = 1): string 
 
 export function shortHash(value: string | undefined | null, lead = 8, tail = 6): string {
   if (!value) return "—";
+  if (tail <= 0) {
+    if (value.length <= lead + 3) return value;
+    return `${value.slice(0, lead)}...`;
+  }
   if (value.length <= lead + tail + 3) return value;
   return `${value.slice(0, lead)}...${value.slice(-tail)}`;
 }
