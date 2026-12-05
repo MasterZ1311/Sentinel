@@ -75,6 +75,20 @@ def _parse_iso_dt(raw: str | datetime) -> datetime:
     return datetime.fromisoformat(raw)
 
 
+def _merge_alerts_and_logs(alerts: Any, logs: Any) -> list[str]:
+    merged: list[str] = [str(item) for item in (alerts or [])]
+    seen = set(merged)
+    for raw_log in logs or []:
+        text = str(raw_log).strip()
+        if not text or text in seen:
+            continue
+        prefixed = text if text.startswith("[log]") else f"[log] {text}"
+        if prefixed not in seen:
+            merged.append(prefixed)
+            seen.add(prefixed)
+    return merged
+
+
 class SandboxTelemetrySource:
     """Layer 1 adapter satisfying `sentinel_pcc.contracts.TelemetrySource`.
 
@@ -191,7 +205,9 @@ class SandboxTelemetrySource:
                 nodes=nodes,
                 edges=edges,
                 spans=spans,
-                active_alerts=list(st["active_alerts"]),
+                active_alerts=_merge_alerts_and_logs(
+                    st.get("active_alerts", []), st.get("untrusted_logs", [])
+                ),
             )
 
         assert self._client is not None
@@ -258,7 +274,9 @@ class SandboxTelemetrySource:
             nodes=nodes,
             edges=edges,
             spans=spans,
-            active_alerts=list(topo_data.get("active_alerts", [])),
+            active_alerts=_merge_alerts_and_logs(
+                topo_data.get("active_alerts", []), topo_data.get("untrusted_logs", [])
+            ),
         )
 
     def get_state(self) -> dict[str, Any]:

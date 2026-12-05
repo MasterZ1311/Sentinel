@@ -6,18 +6,21 @@ import {
   GitCommit,
   Loader2,
   Lock,
+  Radar,
   Repeat,
   RotateCcw,
   ShieldAlert,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import type { DemoScenarioId } from "../types";
+import type { DemoScenarioId, MonitorStatus } from "../types";
 
 interface DemoControlBarProps {
   isProdMode: boolean;
-  busyScenario: DemoScenarioId | "reset" | null;
+  monitorStatus?: MonitorStatus;
+  busyScenario: DemoScenarioId | "reset" | "scan" | null;
   statusBanner: { tone: "info" | "success" | "warn" | "error"; text: string } | null;
   onTrigger: (scenario: DemoScenarioId) => void;
+  onScan: () => void;
   onReset: () => void;
 }
 
@@ -76,9 +79,11 @@ const SCENARIOS: ScenarioAction[] = [
 
 export function DemoControlBar({
   isProdMode,
+  monitorStatus,
   busyScenario,
   statusBanner,
   onTrigger,
+  onScan,
   onReset,
 }: DemoControlBarProps) {
   const isBusy = busyScenario !== null;
@@ -99,13 +104,29 @@ export function DemoControlBar({
                 Production Airlock Enforced
               </h2>
               <p className="text-xs text-slate-400">
-                Synthetic demo drills (<code className="font-mono text-slate-300">/api/v1/demo/*</code>) return HTTP 403 in <code className="font-mono text-slate-300">prod</code>. Incoming verification bundles are processed via <code className="font-mono text-slate-300">POST /api/v1/verify</code>.
+                Synthetic demo drills (<code className="font-mono text-slate-300">/api/v1/demo/*</code>) return HTTP 403 in <code className="font-mono text-slate-300">prod</code>. Live anomalies are handled via autonomous monitor scan or <code className="font-mono text-slate-300">POST /api/v1/verify</code>.
               </p>
             </div>
           </div>
-          <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] font-medium text-emerald-300">
-            FAIL-CLOSED PROD
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={onScan}
+              title="Run on-demand telemetry scan and self-healing verification cycle"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 text-xs font-medium text-sky-300 transition-colors duration-150 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              {busyScenario === "scan" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Radar className="h-3.5 w-3.5" />
+              )}
+              <span>Scan Telemetry</span>
+            </button>
+            <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] font-medium text-emerald-300">
+              FAIL-CLOSED PROD
+            </span>
+          </div>
         </div>
       ) : (
         <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
@@ -115,10 +136,10 @@ export function DemoControlBar({
             </div>
             <div>
               <h2 className="text-xs font-semibold text-slate-100">
-                Fault Injection &amp; Adversarial Drills
+                Fault Injection &amp; Self-Healing Controls
               </h2>
               <p className="text-xs text-slate-400">
-                Inject deterministic faults or tainted prompts against the Layer 0 verification kernel.
+                Inject controlled faults or scan live telemetry{monitorStatus ? ` (${monitorStatus.scans_completed} scans, ${monitorStatus.autonomous_triggers} auto-heals)` : ""}.
               </p>
             </div>
           </div>
@@ -150,8 +171,23 @@ export function DemoControlBar({
             <button
               type="button"
               disabled={isBusy}
+              onClick={onScan}
+              title="Run autonomous observe -> investigate -> TVK verify -> heal scan now"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-500/10 px-3 text-xs font-semibold text-sky-300 transition-colors duration-150 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              {busyScenario === "scan" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Radar className="h-3.5 w-3.5" />
+              )}
+              <span>Scan Telemetry</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusy}
               onClick={onReset}
-              className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-300 transition-colors duration-150 hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-55"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-300 transition-colors duration-150 hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-55"
             >
               {busyScenario === "reset" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

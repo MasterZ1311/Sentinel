@@ -10,6 +10,7 @@ import {
   loadControlPlaneToken,
   saveControlPlaneToken,
   triggerDemoScenario,
+  triggerMonitorScan,
 } from "../src/api.ts";
 import { mockControlPlane } from "../src/mockData.ts";
 import { computeTopologyLayout } from "../src/topologyLayout.ts";
@@ -210,10 +211,14 @@ describe("API Client Timeouts, Auth Headers & fast_hold Contract", () => {
         fast_hold: false,
       });
 
+      await triggerMonitorScan(false, "explicit-tok");
+      assert.equal(capturedTimeouts.at(-1), 75000);
+      assert.deepEqual(capturedCalls.at(-1)?.body, { fast_hold: false });
+
       capturedTimeouts.length = 0;
       capturedCalls.length = 0;
       await fetchControlPlaneState();
-      assert.equal(capturedTimeouts.length, 8);
+      assert.equal(capturedTimeouts.length, 9);
       assert.ok(capturedTimeouts.every((ms) => ms >= 5000));
       const apiCalls = capturedCalls.filter((c) => c.url.startsWith("/api/v1/"));
       assert.ok(
@@ -294,6 +299,9 @@ describe("MockControlPlane Backend Schema Parity", () => {
     ]);
     assert.equal(latched.incident.verdict.status, "rejected_latched");
     assert.equal(latched.incident.hold_verification?.escalate_defect_pr, true);
+
+    const scanRes = mockControlPlane.scan(true);
+    assert.ok(scanRes.state.monitorStatus && scanRes.state.monitorStatus.scans_completed >= 1);
   });
 });
 

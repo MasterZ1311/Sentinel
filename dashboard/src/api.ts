@@ -6,6 +6,8 @@ import type {
   HealthResponse,
   IncidentRecord,
   LedgerVerifyResult,
+  MonitorScanResult,
+  MonitorStatus,
   PoEMLedgerEntry,
   SymptomEOP,
   TelemetrySnapshot,
@@ -97,6 +99,7 @@ export async function fetchControlPlaneState(
     ledgerVerify,
     eops,
     extensions,
+    monitorStatus,
   ] = await Promise.all([
     fetchJson<HealthResponse>("/health", {}, 5000),
     fetchJson<TelemetrySnapshotPayload>(
@@ -110,6 +113,9 @@ export async function fetchControlPlaneState(
     fetchJson<LedgerVerifyResult>("/api/v1/ledger/verify", { headers: authHeaders }, 5000),
     fetchJson<SymptomEOP[]>("/api/v1/eops", { headers: authHeaders }, 5000),
     fetchJson<ExtensionsSummary>("/api/v1/extensions", { headers: authHeaders }, 5000),
+    fetchJson<MonitorStatus>("/api/v1/monitor/status", { headers: authHeaders }, 5000).catch(
+      () => undefined
+    ),
   ]);
 
   return {
@@ -121,6 +127,7 @@ export async function fetchControlPlaneState(
     ledgerVerify,
     eops,
     extensions,
+    monitorStatus,
   };
 }
 
@@ -150,6 +157,21 @@ export async function resetDemoSandbox(
     "/api/v1/demo/reset",
     { method: "POST", headers: buildAuthHeaders(controlPlaneToken) },
     10000
+  );
+}
+
+export async function triggerMonitorScan(
+  fastHold: boolean,
+  controlPlaneToken?: string
+): Promise<MonitorScanResult> {
+  return fetchJson<MonitorScanResult>(
+    "/api/v1/monitor/scan",
+    {
+      method: "POST",
+      headers: buildAuthHeaders(controlPlaneToken),
+      body: JSON.stringify({ fast_hold: fastHold }),
+    },
+    fastHold ? 25000 : 75000
   );
 }
 

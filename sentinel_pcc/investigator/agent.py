@@ -80,6 +80,7 @@ class InvestigationDiagnostics:
     fallback_used: bool
     fallback_reason: str | None
     latency_ms: float
+    knowledge_hints_used: int = 0
 
 
 def _has_prompt_injection(snapshot: TelemetrySnapshot) -> bool:
@@ -603,6 +604,7 @@ class UntrustedGenAIInvestigator:
         causal_slice: CausalSlice,
         incident_id: str,
         tvk_feedback: list[str] | None = None,
+        historical_hints: list[str] | None = None,
     ) -> tuple[str, str]:
         system_prompt = (
             "You are Sentinel-PCC Layer 2 Untrusted GenAI Investigator. "
@@ -619,9 +621,20 @@ class UntrustedGenAIInvestigator:
             safe_feedback = scrub_text("; ".join(tvk_feedback)).scrubbed_text
             feedback_block = f"\nTVK_REJECTION_FEEDBACK (fix these issues): {safe_feedback}\n"
 
+        kb_block = ""
+        if historical_hints:
+            safe_hints = [
+                f"- {scrub_text(str(h)).scrubbed_text[:220]}"
+                for h in historical_hints[:5]
+                if str(h).strip()
+            ]
+            if safe_hints:
+                kb_block = "\nOPERATIONAL_KNOWLEDGE_BASE (prior verified resolutions):\n" + "\n".join(safe_hints) + "\n"
+
         user_prompt = (
             f"incident_id={incident_id}\n"
             f"{causal_slice.to_prompt_context()}"
+            f"{kb_block}"
             f"{feedback_block}"
         )
         # Enforce boundary scrubbing across complete outbound payloads.
@@ -734,11 +747,13 @@ class UntrustedGenAIInvestigator:
         incident_id: str,
         *,
         tvk_feedback: list[str] | None = None,
+        historical_hints: list[str] | None = None,
         base_retry_count: int = 0,
         simulate_compromised_llm: bool | None = None,
         deadline_monotonic: float | None = None,
     ) -> CausalProofBundle:
         t0 = time.perf_counter()
+        hint_count = len([h for h in (historical_hints or []) if str(h).strip()])
         use_compromised = (
             self.simulate_compromised_llm
             if simulate_compromised_llm is None
@@ -755,6 +770,7 @@ class UntrustedGenAIInvestigator:
                 fallback_used=False,
                 fallback_reason="simulated_compromised_llm",
                 latency_ms=round((time.perf_counter() - t0) * 1000.0, 3),
+                knowledge_hints_used=hint_count,
             )
             return bundle
 
@@ -776,11 +792,15 @@ class UntrustedGenAIInvestigator:
                 fallback_used=False,
                 fallback_reason=None,
                 latency_ms=round((time.perf_counter() - t0) * 1000.0, 3),
+                knowledge_hints_used=hint_count,
             )
             return bundle
 
         system_prompt, user_prompt = self._build_prompts(
-            causal_slice, incident_id, tvk_feedback=tvk_feedback
+            causal_slice,
+            incident_id,
+            tvk_feedback=tvk_feedback,
+            historical_hints=historical_hints,
         )
         deadline = deadline_monotonic if deadline_monotonic is not None else (time.monotonic() + self.timeout_sec)
         attempts = 0
@@ -809,6 +829,7 @@ class UntrustedGenAIInvestigator:
                     fallback_used=False,
                     fallback_reason=None,
                     latency_ms=round((time.perf_counter() - t0) * 1000.0, 3),
+                    knowledge_hints_used=hint_count,
                 )
                 return bundle
             except (
@@ -841,6 +862,7 @@ class UntrustedGenAIInvestigator:
             fallback_used=True,
             fallback_reason=last_error,
             latency_ms=round((time.perf_counter() - t0) * 1000.0, 3),
+            knowledge_hints_used=hint_count,
         )
         return fallback_bundle
 
@@ -850,6 +872,7 @@ class UntrustedGenAIInvestigator:
         incident_id: str,
         *,
         simulate_compromised_llm: bool | None = None,
+        historical_hints: list[str] | None = None,
     ) -> CausalProofBundle:
         """Analyze a TelemetrySnapshot and return an untrusted CausalProofBundle."""
         causal_slice = slice_snapshot(snapshot, max_spans=self.max_spans)
@@ -858,6 +881,7 @@ class UntrustedGenAIInvestigator:
             causal_slice=causal_slice,
             incident_id=incident_id,
             simulate_compromised_llm=simulate_compromised_llm,
+            historical_hints=historical_hints,
         )
 
     def investigate_with_tvk_feedback(
@@ -868,6 +892,7 @@ class UntrustedGenAIInvestigator:
         *,
         simulate_compromised_llm: bool | None = None,
         dry_run_checker: Any = None,
+        historical_hints: list[str] | None = None,
     ) -> tuple[CausalProofBundle, VerificationVerdict]:
         """Investigate and verify through TVK, retrying causal rejections up to max_retries.
 
@@ -884,6 +909,7 @@ class UntrustedGenAIInvestigator:
             causal_slice=causal_slice,
             incident_id=incident_id,
             simulate_compromised_llm=simulate_compromised_llm,
+            historical_hints=historical_hints,
             deadline_monotonic=shared_deadline,
         )
         verdict: VerificationVerdict = tvk.verify(
@@ -910,6 +936,7 @@ class UntrustedGenAIInvestigator:
                     causal_slice=causal_slice,
                     incident_id=incident_id,
                     tvk_feedback=verdict.reasons,
+                    historical_hints=historical_hints,
                     base_retry_count=retries,
                     simulate_compromised_llm=simulate_compromised_llm,
                     deadline_monotonic=shared_deadline,

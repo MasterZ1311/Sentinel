@@ -7,6 +7,7 @@ import {
   resetDemoSandbox,
   saveControlPlaneToken,
   triggerDemoScenario,
+  triggerMonitorScan,
 } from "./api";
 import { DemoControlBar } from "./components/DemoControlBar";
 import { EvalScorecardPanel } from "./components/EvalScorecardPanel";
@@ -43,7 +44,9 @@ export function App() {
     loadControlPlaneToken()
   );
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [busyScenario, setBusyScenario] = useState<DemoScenarioId | "reset" | null>(null);
+  const [busyScenario, setBusyScenario] = useState<DemoScenarioId | "reset" | "scan" | null>(
+    null
+  );
   const [isHitlActionPending, setIsHitlActionPending] = useState<boolean>(false);
   const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(
     () => state.incidents[0]?.incident_id ?? null
@@ -237,6 +240,57 @@ export function App() {
     setBusyScenario(null);
   };
 
+  const handleMonitorScan = async () => {
+    setBusyScenario("scan");
+    setStatusBanner({
+      tone: "info",
+      text: fastHold
+        ? "Scanning live telemetry for anomalies (fast hold)..."
+        : "Scanning live telemetry with 30s Hold-Window Guard...",
+    });
+
+    if (isLive) {
+      try {
+        const res = await triggerMonitorScan(fastHold, controlPlaneToken);
+        await syncLiveState(Boolean(res.incident));
+        if (res.incident) {
+          setSelectedIncidentId(res.incident.incident_id);
+          setStatusBanner({
+            tone:
+              res.incident.verdict.status === "approved_auto"
+                ? "success"
+                : res.incident.verdict.status === "awaiting_hitl"
+                ? "warn"
+                : "error",
+            text: `Autonomous scan -> ${res.incident.incident_id} (${res.incident.verdict.status.toUpperCase()}, exec=${res.incident.execution_status})`,
+          });
+        } else {
+          setStatusBanner({
+            tone: "success",
+            text: `Monitor scan complete: ${res.status} (anomalies=${res.anomalies})`,
+          });
+        }
+      } catch (err) {
+        const rawMsg = err instanceof Error ? err.message : "Scan failed";
+        const message = rawMsg.startsWith("HTTP 401")
+          ? "Unauthorized (401): enter your X-Control-Plane-Token in the header bar token field."
+          : rawMsg;
+        setStatusBanner({ tone: "error", text: `Monitor scan failed: ${message}` });
+      } finally {
+        setBusyScenario(null);
+      }
+      return;
+    }
+
+    const { result, state: nextState } = mockControlPlane.scan(fastHold);
+    setState(nextState);
+    setStatusBanner({
+      tone: result.anomalies === 0 ? "success" : "info",
+      text: `[Preview] Monitor scan: ${result.status} (anomalies=${result.anomalies})`,
+    });
+    setBusyScenario(null);
+  };
+
   const handleApproveHitl = async (verdictId: string, operator: string) => {
     setIsHitlActionPending(true);
     if (isLive) {
@@ -354,6 +408,7 @@ export function App() {
       <HeaderBar
         isLive={isLive}
         health={state.health}
+        monitorStatus={state.monitorStatus}
         telemetryAgeSec={telemetryAgeSec}
         ledgerVerify={state.ledgerVerify}
         ledgerCount={state.ledger.length}
@@ -378,9 +433,11 @@ export function App() {
       <main className="mx-auto max-w-[1640px] space-y-4 px-4 py-4 sm:px-6">
         <DemoControlBar
           isProdMode={isProdMode}
+          monitorStatus={state.monitorStatus}
           busyScenario={busyScenario}
           statusBanner={statusBanner}
           onTrigger={(scenario) => void handleTriggerScenario(scenario)}
+          onScan={() => void handleMonitorScan()}
           onReset={() => void handleResetSandbox()}
         />
 

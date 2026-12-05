@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   Activity,
+  Bot,
   Clock,
   Eye,
   EyeOff,
@@ -14,11 +15,12 @@ import {
   WifiOff,
   Zap,
 } from "lucide-react";
-import type { HealthResponse, LedgerVerifyResult } from "../types";
+import type { HealthResponse, LedgerVerifyResult, MonitorStatus } from "../types";
 
 interface HeaderBarProps {
   isLive: boolean;
   health: HealthResponse;
+  monitorStatus?: MonitorStatus;
   telemetryAgeSec: number;
   ledgerVerify: LedgerVerifyResult;
   ledgerCount: number;
@@ -37,6 +39,7 @@ interface HeaderBarProps {
 export function HeaderBar({
   isLive,
   health,
+  monitorStatus,
   telemetryAgeSec,
   ledgerVerify,
   ledgerCount,
@@ -93,6 +96,21 @@ export function HeaderBar({
               {health.environment && (
                 <span className="rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[11px] uppercase text-sky-300">
                   {health.environment}
+                </span>
+              )}
+              {monitorStatus && (
+                <span
+                  title={`Autonomous watcher: ${monitorStatus.running ? "running" : "idle"} (${monitorStatus.scans_completed} scans) | GenAI provider: ${monitorStatus.llm_provider} (${monitorStatus.llm_model})`}
+                  className={`hidden items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px] sm:inline-flex ${
+                    monitorStatus.running
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                      : "border-[#1E2634] bg-[#10151E] text-slate-300"
+                  }`}
+                >
+                  <Bot className="h-3 w-3" />
+                  <span>
+                    {monitorStatus.running ? `Auto-Heal ${monitorStatus.interval_sec}s` : "Manual Scan"} | {monitorStatus.llm_provider}
+                  </span>
                 </span>
               )}
               {lastVerdictLatencyMs !== null && (

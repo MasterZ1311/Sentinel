@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Download,
   FileText,
   Gauge,
   KeyRound,
@@ -31,6 +32,18 @@ const PROOF_LINE_LABELS = [
   "Causal Grounding",
   "N-1 & Rollback",
 ];
+
+function triggerTextDownload(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function renderPostmortemMarkdown(markdown: string) {
   const lines = markdown.split(/\r?\n/);
@@ -394,6 +407,44 @@ export function HitlProofCardPanel({
         </div>
       )}
 
+      {/* Incident Recovery Lifecycle Timeline */}
+      <div className="mb-3 grid grid-cols-5 gap-1 rounded-md border border-[#1E2634] bg-[#0D121A] p-2 font-mono text-[10px]">
+        {[
+          { label: "Detect", ok: true },
+          { label: "AI RCA", ok: true },
+          {
+            label: "TVK Gate",
+            ok: verdict.status === "approved_auto" || verdict.status === "awaiting_hitl",
+            warn: verdict.status === "awaiting_hitl",
+          },
+          {
+            label: canHitlAct ? "HITL" : "Actuate",
+            ok: execution_status === "executed" || execution_status === "verified_approved_auto",
+            warn: canHitlAct,
+          },
+          {
+            label: hold_verification ? "Hold OK" : "Closed",
+            ok: Boolean(hold_verification?.passed),
+            warn:
+              !hold_verification &&
+              (execution_status === "pending_hitl" || execution_status === "verified_approved_auto"),
+          },
+        ].map((step) => (
+          <div
+            key={step.label}
+            className={`truncate rounded border px-1.5 py-1 text-center ${
+              step.warn
+                ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                : step.ok
+                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                : "border-[#1E2634] bg-[#10151E] text-slate-400"
+            }`}
+          >
+            {step.label}
+          </div>
+        ))}
+      </div>
+
       {/* Hold-Window Verification Progress & Audit Record */}
       <div className="mt-auto border-t border-[#1E2634] pt-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -534,29 +585,59 @@ export function HitlProofCardPanel({
             {showDoraDrawer && (
               <div className="mt-2 rounded-md border border-[#1E2634] bg-[#0D121A] p-3">
                 {effectiveMarkdown && rawAuditPayload && (
-                  <div className="mb-2 flex items-center gap-1.5 border-b border-[#1E2634] pb-2 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setDoraTab("markdown")}
-                      className={`rounded px-2 py-1 font-medium transition-colors duration-150 ${
-                        doraTab === "markdown"
-                          ? "bg-sky-500/20 text-sky-300"
-                          : "text-slate-400 hover:text-slate-200"
-                      }`}
-                    >
-                      Postmortem Report
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDoraTab("json")}
-                      className={`rounded px-2 py-1 font-medium transition-colors duration-150 ${
-                        doraTab === "json"
-                          ? "bg-sky-500/20 text-sky-300"
-                          : "text-slate-400 hover:text-slate-200"
-                      }`}
-                    >
-                      Raw DORA JSON
-                    </button>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-[#1E2634] pb-2 text-[11px]">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setDoraTab("markdown")}
+                        className={`rounded px-2 py-1 font-medium transition-colors duration-150 ${
+                          doraTab === "markdown"
+                            ? "bg-sky-500/20 text-sky-300"
+                            : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        Postmortem Report
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDoraTab("json")}
+                        className={`rounded px-2 py-1 font-medium transition-colors duration-150 ${
+                          doraTab === "json"
+                            ? "bg-sky-500/20 text-sky-300"
+                            : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        Raw DORA JSON
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerTextDownload(
+                            `${incident.incident_id}-postmortem.md`,
+                            effectiveMarkdown,
+                            "text/markdown;charset=utf-8"
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-[#1E2634] bg-[#10151E] px-2 py-0.5 font-mono text-[10px] text-slate-300 hover:border-slate-500"
+                      >
+                        <Download className="h-3 w-3" /> .md
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerTextDownload(
+                            `${incident.incident_id}-dora.json`,
+                            JSON.stringify(rawAuditPayload, null, 2),
+                            "application/json;charset=utf-8"
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-[#1E2634] bg-[#10151E] px-2 py-0.5 font-mono text-[10px] text-slate-300 hover:border-slate-500"
+                      >
+                        <Download className="h-3 w-3" /> .json
+                      </button>
+                    </div>
                   </div>
                 )}
                 <div className="max-h-56 overflow-auto">

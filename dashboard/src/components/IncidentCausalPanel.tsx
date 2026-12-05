@@ -202,8 +202,10 @@ export function IncidentCausalPanel({
 
         {snapshot.active_alerts.length > 0 && (
           <div className="mt-2 space-y-1">
-            {snapshot.active_alerts.map((raw, idx) => {
+                {snapshot.active_alerts.map((raw, idx) => {
               const tainted = containsTaintMarker(raw);
+              const isLog = raw.startsWith("[log] ");
+              const displayRaw = isLog ? raw.slice(6) : raw;
               return (
                 <div
                   key={`${idx}-${raw.slice(0, 16)}`}
@@ -213,7 +215,14 @@ export function IncidentCausalPanel({
                       : "border-[#1E2634] bg-[#0D121A] text-slate-300"
                   }`}
                 >
-                  <span className="break-all">{raw}</span>
+                  <div className="flex min-w-0 items-start gap-2">
+                    {isLog && (
+                      <span className="shrink-0 rounded border border-sky-500/35 bg-sky-500/10 px-1 py-0.5 text-[10px] font-semibold uppercase text-sky-300">
+                        LOG
+                      </span>
+                    )}
+                    <span className="break-all">{displayRaw}</span>
+                  </div>
                   {tainted && (
                     <span className="inline-flex shrink-0 items-center gap-1 rounded border border-red-500/50 bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase text-red-200">
                       <ShieldAlert className="h-3 w-3" /> TAINT ISOLATED
@@ -235,11 +244,23 @@ export function IncidentCausalPanel({
               <span className="text-xs font-medium text-slate-300">
                 Causal Path (root to symptom)
               </span>
-              <div className="flex items-center gap-2 font-mono text-[11px]">
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
                 <span className="inline-flex items-center gap-1 rounded border border-[#1E2634] bg-[#0D121A] px-2 py-0.5 text-slate-300">
                   <Bot className="h-3 w-3 text-sky-400" />
-                  {bundle.ai_model}
+                  {selectedIncident?.ai_diagnostics?.provider
+                    ? `${selectedIncident.ai_diagnostics.provider}/${bundle.ai_model}`
+                    : bundle.ai_model}
                 </span>
+                {selectedIncident?.ai_diagnostics && selectedIncident.ai_diagnostics.scrub_redactions > 0 && (
+                  <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 tabular-nums text-emerald-300">
+                    redacted: {selectedIncident.ai_diagnostics.scrub_redactions}
+                  </span>
+                )}
+                {selectedIncident?.ai_diagnostics?.fallback_used && (
+                  <span className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-amber-300">
+                    C7 Fallback
+                  </span>
+                )}
                 <span className="rounded border border-[#1E2634] bg-[#0D121A] px-2 py-0.5 tabular-nums text-slate-400">
                   retries: {bundle.retry_count}/2
                 </span>
@@ -369,6 +390,20 @@ export function IncidentCausalPanel({
                 </span>
               ))}
             </div>
+            {selectedIncident?.knowledge_hints && selectedIncident.knowledge_hints.length > 0 && (
+              <div className="mt-3 rounded-md border border-[#1E2634] bg-[#0D121A] p-2.5">
+                <div className="mb-1 text-[11px] font-medium text-sky-300">
+                  Operational Knowledge Base Precedents ({selectedIncident.knowledge_hints.length})
+                </div>
+                <ul className="space-y-1 font-mono text-[11px] text-slate-300">
+                  {selectedIncident.knowledge_hints.map((hint, idx) => (
+                    <li key={`${idx}-${hint.slice(0, 12)}`} className="truncate" title={hint}>
+                      {hint}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         </div>
       ) : (

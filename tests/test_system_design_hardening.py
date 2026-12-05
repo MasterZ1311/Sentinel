@@ -823,3 +823,128 @@ def test_secops_defense_in_depth_controls(
     ks.ledger.close()
     ks.inventory.close()
     ks.latch.close()
+
+
+def test_autonomous_monitor_heal_cooldown_hitl_and_external_verify_persistence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify strict staging secrets, autonomous monitor loop, KB precedents, and /api/v1/verify persistence."""
+    db_path = tmp_path / "auto_heal.db"
+    monkeypatch.setenv("SENTINEL_ENV", "staging")
+    monkeypatch.setenv("SENTINEL_REQUIRE_STRONG_SECRETS", "true")
+    monkeypatch.setenv("SENTINEL_SANDBOX_MODE", "memory")
+    monkeypatch.setenv("SENTINEL_LEDGER_PATH", str(db_path))
+    monkeypatch.setenv("SENTINEL_HMAC_SECRET", DEFAULT_HMAC_SECRET)
+    monkeypatch.setenv("SENTINEL_CONTROL_PLANE_TOKEN", "dev-control-plane-token")
+
+    with pytest.raises(RuntimeError):
+        build_kernel_state()
+
+    monkeypatch.setenv("SENTINEL_HMAC_SECRET", "staging-strong-hmac-secret-32-bytes!")
+    monkeypatch.setenv("SENTINEL_CONTROL_PLANE_TOKEN", "staging-strong-cp-token-32bytes")
+    monkeypatch.setenv("SENTINEL_MONITOR_COOLDOWN_SEC", "60.0")
+    headers = {"X-Control-Plane-Token": "staging-strong-cp-token-32bytes"}
+
+    app1 = create_app()
+    with TestClient(app1) as client1:
+        assert client1.post("/api/v1/monitor/scan", json={"fast_hold": True}).status_code == 401
+        healthy_scan = client1.post("/api/v1/monitor/scan", json={"fast_hold": True}, headers=headers)
+        assert healthy_scan.status_code == 200
+        assert healthy_scan.json()["status"] == "healthy_no_action"
+
+        # Inject fault directly into telemetry engine (not via /api/v1/demo/trigger)
+        orch = app1.state.orchestrator
+        orch.telemetry.set_state(scenario="oom_leak")
+        snap_before = orch.telemetry.fetch_snapshot()
+        assert any(item.startswith("[log]") for item in snap_before.active_alerts)
+
+        healed = client1.post("/api/v1/monitor/scan", json={"fast_hold": True}, headers=headers)
+        assert healed.status_code == 200
+        healed_body = healed.json()
+        assert healed_body["status"] == "autonomous_cycle_executed"
+        inc1 = healed_body["incident"]
+        assert inc1["scenario"] == "autonomous:oom_leak"
+        assert inc1["verdict"]["status"] == "approved_auto"
+        assert inc1["execution_status"] == "executed"
+        assert inc1["ai_diagnostics"]["provider"] == "mock"
+
+        # Inject same oom_leak again within cooldown -> skipped cleanly
+        orch.telemetry.set_state(scenario="oom_leak")
+        cooldown_scan = client1.post("/api/v1/monitor/scan", json={"fast_hold": True}, headers=headers)
+        assert cooldown_scan.status_code == 200
+        assert cooldown_scan.json()["status"] == "skipped_cooldown"
+
+        # Inject bad_deploy_sha -> autonomous monitor catches & opens HITL gate
+        orch.telemetry.set_state(scenario="bad_deploy_sha")
+        hitl_scan = client1.post("/api/v1/monitor/scan", json={"fast_hold": True}, headers=headers)
+        assert hitl_scan.status_code == 200
+        hitl_body = hitl_scan.json()
+        assert hitl_body["status"] == "autonomous_cycle_executed"
+        inc2 = hitl_body["incident"]
+        assert inc2["verdict"]["status"] == "awaiting_hitl"
+        assert inc2["execution_status"] == "pending_hitl"
+        assert any("orders-service" in h for h in inc2.get("knowledge_hints", []))
+
+        # Pending HITL suppresses further automatic loops on affected service
+        blocked_scan = client1.post("/api/v1/monitor/scan", json={"fast_hold": True}, headers=headers)
+        assert blocked_scan.status_code == 200
+        assert blocked_scan.json()["status"] == "skipped_pending_hitl"
+
+        status_resp = client1.get("/api/v1/monitor/status", headers=headers).json()
+        assert status_resp["scans_completed"] >= 5
+        assert status_resp["autonomous_triggers"] == 2
+        assert status_resp["llm_provider"] == "mock"
+
+        # Reset and verify POST /api/v1/verify unifies with GET /api/v1/incidents + restarts
+        assert client1.post("/api/v1/demo/reset", headers=headers).status_code == 200
+        clean_snap = orch.telemetry.fetch_snapshot()
+        ext_bundle = CausalProofBundle(
+            incident_id="inc-ext-verify-1",
+            fault_domain=FaultDomain.TRAFFIC_SPIKE,
+            root_service_id="orders-service",
+            symptom_service_id="api-gateway",
+            causal_path=["orders-service", "api-gateway"],
+            cited_span_ids=[sp.span_id for sp in clean_snap.spans[:2]],
+            cited_metric_keys=[sp.metric_key for sp in clean_snap.spans[:2]],
+            summary="External API verification test.",
+            intent=RemediationIntent(
+                target_id="orders-service",
+                eop_id="EOP-TRAFFIC-SCALE",
+                action_type=ActionType.SCALE_REPLICAS,
+                replica_delta=1,
+                pre_signed_rollback_token="rbk-ext-001",
+            ),
+            ai_model="ext-api-model",
+        )
+        v_resp = client1.post(
+            "/api/v1/verify",
+            json={"bundle": ext_bundle.model_dump(mode="json"), "snapshot": clean_snap.model_dump(mode="json")},
+            headers={"Idempotency-Key": "ext-verify-k1"},
+        )
+        assert v_resp.status_code == 200
+        incidents_now = client1.get("/api/v1/incidents", headers=headers).json()
+        assert any(i["incident_id"] == "inc-ext-verify-1" for i in incidents_now)
+
+    # Reboot fresh FastAPI instance -> external verify eval_summary & incident persist
+    app2 = create_app()
+    with TestClient(app2) as client2:
+        incidents_reloaded = client2.get("/api/v1/incidents", headers=headers).json()
+        assert any(i["incident_id"] == "inc-ext-verify-1" for i in incidents_reloaded)
+        eval_reloaded = client2.get("/api/v1/eval-summary", headers=headers).json()
+        assert eval_reloaded["total_evaluated"] >= 1
+
+    # Opt-in allowlisted subprocess actuator returns safe error if binary absent
+    monkeypatch.setenv("SENTINEL_SUBPROCESS_ACTUATOR", "true")
+    sub_actuator = SandboxRecoveryActuator(mode="k8s_dryrun", hmac_secret="staging-strong-hmac-secret-32-bytes!")
+    ok_sub, msg_sub = sub_actuator.dry_run(
+        RemediationIntent(
+            target_id="orders-service",
+            eop_id="EOP-TRAFFIC-SCALE",
+            action_type=ActionType.SCALE_REPLICAS,
+            replica_delta=1,
+            pre_signed_rollback_token="rbk-sub-001",
+        ),
+        incident_id="inc-sub-1",
+    )
+    assert isinstance(ok_sub, bool)
+    assert ("dry_run" in msg_sub) or ("subprocess_" in msg_sub)

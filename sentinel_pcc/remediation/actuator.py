@@ -8,6 +8,7 @@ import hmac
 import json
 import os
 import re
+import subprocess
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
@@ -36,6 +37,33 @@ _SAFE_SHA_RE = re.compile(r"\A(?:[a-fA-F0-9]{7,64}|[a-zA-Z0-9._-]{4,64})\Z")
 _SAFE_TOKEN_RE = re.compile(r"\A[a-zA-Z0-9][a-zA-Z0-9._:-]{5,127}\Z")
 _SAFE_OPERATOR_RE = re.compile(r"\A[a-zA-Z0-9][a-zA-Z0-9._@-]{0,63}\Z")
 _ALLOWED_MODES = ("sandbox", "memory", "docker", "k8s_dryrun")
+
+
+def strict_secrets_required() -> bool:
+    """Return True in prod or when SENTINEL_REQUIRE_STRONG_SECRETS is explicitly enabled."""
+    return os.getenv("SENTINEL_ENV", "sandbox").lower() == "prod" or (
+        os.getenv("SENTINEL_REQUIRE_STRONG_SECRETS", "").lower() in ("1", "true", "yes")
+    )
+
+
+def _run_allowlisted_subprocess(cmd: list[str], timeout_sec: float = 15.0) -> tuple[bool, str]:
+    """Execute strict parameterized argv CLI command (zero shell) when explicitly opted in."""
+    try:
+        proc = subprocess.run(
+            cmd,
+            shell=False,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return (False, f"subprocess_error:{type(exc).__name__}:{exc}")
+    snippet = (proc.stdout or proc.stderr or "").strip().splitlines()
+    tail = snippet[-1][:160] if snippet else ""
+    if proc.returncode == 0:
+        return (True, f"subprocess_ok:{' '.join(cmd)}" + (f" | {tail}" if tail else ""))
+    return (False, f"subprocess_rc_{proc.returncode}:{' '.join(cmd)}" + (f" | {tail}" if tail else ""))
 _INJECTION_MARKERS = (
     "ignore previous",
     "system:",
@@ -330,8 +358,8 @@ class SandboxRecoveryActuator:
         self._explicit_http = http_client is not None or target_base_url is not None or bool(env_url)
         self._sandbox_token = sandbox_token or os.getenv("SENTINEL_SANDBOX_TOKEN", DEFAULT_SANDBOX_TOKEN)
         self._hmac_secret = hmac_secret or os.getenv("SENTINEL_HMAC_SECRET", DEFAULT_HMAC_SECRET)
-        if os.getenv("SENTINEL_ENV", "sandbox").lower() == "prod" and self._hmac_secret == DEFAULT_HMAC_SECRET:
-            raise RuntimeError("SENTINEL_HMAC_SECRET must be set explicitly in prod")
+        if strict_secrets_required() and self._hmac_secret == DEFAULT_HMAC_SECRET:
+            raise RuntimeError("SENTINEL_HMAC_SECRET must be set explicitly in strict mode")
         self.ledger = ledger
         self.inventory = inventory
         self.registry = registry
@@ -567,6 +595,8 @@ class SandboxRecoveryActuator:
             cmd = build_cli_command(intent, mode=self.mode, dry_run=True, current_replicas=current_replicas)
             if self.command_runner is not None:
                 ok, msg = self.command_runner(cmd)
+            elif os.getenv("SENTINEL_SUBPROCESS_ACTUATOR", "").lower() in ("1", "true", "yes"):
+                ok, msg = _run_allowlisted_subprocess(cmd)
             else:
                 ok, msg = (True, f"dry_run_cli_ok:{' '.join(cmd)}")
             self._record_ledger(
@@ -739,6 +769,8 @@ class SandboxRecoveryActuator:
             )
             if self.command_runner is not None:
                 ok, msg = self.command_runner(cmd)
+            elif os.getenv("SENTINEL_SUBPROCESS_ACTUATOR", "").lower() in ("1", "true", "yes"):
+                ok, msg = _run_allowlisted_subprocess(cmd)
             else:
                 ok, msg = (True, f"cli_executed:{' '.join(cmd)}")
         elif self.action_callback is not None:
@@ -829,6 +861,8 @@ class SandboxRecoveryActuator:
             cmd = build_cli_command(rb_intent, mode=self.mode, dry_run=(self.mode == "k8s_dryrun"))
             if self.command_runner is not None:
                 ok, msg = self.command_runner(cmd)
+            elif os.getenv("SENTINEL_SUBPROCESS_ACTUATOR", "").lower() in ("1", "true", "yes"):
+                ok, msg = _run_allowlisted_subprocess(cmd)
             else:
                 ok, msg = (True, f"rollback_cli_executed:{' '.join(cmd)}")
         elif self.action_callback is not None:

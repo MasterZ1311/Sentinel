@@ -15,9 +15,10 @@ import os
 import re
 import sqlite3
 import threading
+import time
 import uuid
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -50,6 +51,7 @@ from sentinel_pcc.remediation import (
     verify_hitl_approval,
     verify_recovery_and_guard,
 )
+from sentinel_pcc.remediation.actuator import strict_secrets_required
 from sentinel_pcc.telemetry import SandboxTelemetrySource, detect_anomalies
 from sentinel_pcc.telemetry.anomaly import AnomalyDetector
 from sentinel_pcc.ui_routes import create_ui_router
@@ -102,10 +104,23 @@ class HitlRejectRequest(BaseModel):
     reason: str = Field(default="Operator vetoed via 3-Line HITL Proof Card", max_length=300)
 
 
+class MonitorScanRequest(BaseModel):
+    """Payload for POST /api/v1/monitor/scan."""
+
+    fast_hold: bool = True
+
+
 _FINALIZED_STATUSES = frozenset(
     {"executed", "rolled_back", "rejected_by_operator", "blocked", "execution_failed"}
 )
 _MAX_INCIDENTS = 500
+
+
+def _env_flag(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
 def _sanitize_operator_reason(reason: str) -> str:
@@ -125,12 +140,29 @@ class ControlPlaneOrchestrator:
     dora_hook: DoraComplianceHook
     hmac_secret: str
     db_path: str | None = None
+    monitor_enabled: bool = field(default_factory=lambda: _env_flag("SENTINEL_AUTONOMOUS_MONITOR", False))
+    monitor_interval_sec: float = field(
+        default_factory=lambda: max(0.5, float(os.getenv("SENTINEL_MONITOR_INTERVAL_SEC", "5.0")))
+    )
+    monitor_cooldown_sec: float = field(
+        default_factory=lambda: max(1.0, float(os.getenv("SENTINEL_MONITOR_COOLDOWN_SEC", "30.0")))
+    )
+    monitor_fast_hold: bool = field(default_factory=lambda: _env_flag("SENTINEL_MONITOR_FAST_HOLD", False))
     _state_lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
     _scenario_lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
+    _monitor_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _incidents: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
     _by_verdict_id: dict[str, str] = field(default_factory=dict, repr=False)
     _incident_order: deque[str] = field(default_factory=deque, repr=False)
     _in_progress_verdicts: set[str] = field(default_factory=set, repr=False)
+    _auto_cooldowns: dict[str, float] = field(default_factory=dict, repr=False)
+    _scans_completed: int = field(default=0, init=False, repr=False)
+    _autonomous_triggers: int = field(default=0, init=False, repr=False)
+    _last_scan_at: str | None = field(default=None, init=False, repr=False)
+    _last_scan_healthy: bool = field(default=True, init=False, repr=False)
+    _last_auto_incident_id: str | None = field(default=None, init=False, repr=False)
+    _monitor_stop: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
+    _monitor_thread: threading.Thread | None = field(default=None, init=False, repr=False)
     _conn: sqlite3.Connection | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -168,12 +200,266 @@ class ControlPlaneOrchestrator:
 
     def close(self) -> None:
         """Close persistent HTTP and SQLite resources held by orchestrator components."""
+        self.stop_monitor()
         self.telemetry.close()
         self.actuator.close()
         with self._state_lock:
             if self._conn is not None:
                 self._conn.close()
                 self._conn = None
+
+    def start_monitor(self) -> None:
+        """Start the optional autonomous background monitoring thread when enabled."""
+        if not self.monitor_enabled:
+            return
+        with self._monitor_lock:
+            if self._monitor_thread is not None and self._monitor_thread.is_alive():
+                return
+            self._monitor_stop.clear()
+
+            def _loop() -> None:
+                while not self._monitor_stop.is_set():
+                    try:
+                        self.scan_and_heal_once(blocking=False)
+                    except Exception:
+                        pass
+                    if self._monitor_stop.wait(timeout=self.monitor_interval_sec):
+                        break
+
+            self._monitor_thread = threading.Thread(
+                target=_loop,
+                name="sentinel-autonomous-monitor",
+                daemon=True,
+            )
+            self._monitor_thread.start()
+
+    def stop_monitor(self) -> None:
+        """Stop the autonomous background monitoring thread cleanly."""
+        self._monitor_stop.set()
+        thread = self._monitor_thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+        with self._monitor_lock:
+            self._monitor_thread = None
+
+    def get_monitor_status(self) -> dict[str, Any]:
+        """Return live autonomous monitor status and GenAI investigator diagnostics."""
+        with self._monitor_lock:
+            thread_running = self._monitor_thread is not None and self._monitor_thread.is_alive()
+            now_mono = time.monotonic()
+            active_cooldowns = {
+                k: round(max(0.0, self.monitor_cooldown_sec - (now_mono - ts)), 1)
+                for k, ts in self._auto_cooldowns.items()
+                if (now_mono - ts) < self.monitor_cooldown_sec
+            }
+            last_diag = (
+                asdict(self.investigator.last_diagnostics)
+                if self.investigator.last_diagnostics is not None
+                else None
+            )
+            return {
+                "enabled": self.monitor_enabled,
+                "running": thread_running,
+                "interval_sec": self.monitor_interval_sec,
+                "cooldown_sec": self.monitor_cooldown_sec,
+                "fast_hold": self.monitor_fast_hold,
+                "scans_completed": self._scans_completed,
+                "autonomous_triggers": self._autonomous_triggers,
+                "last_scan_at": self._last_scan_at,
+                "last_scan_healthy": self._last_scan_healthy,
+                "last_auto_incident_id": self._last_auto_incident_id,
+                "active_cooldowns": active_cooldowns,
+                "llm_provider": self.investigator.provider,
+                "llm_model": self.investigator.model,
+                "last_investigator_diagnostics": last_diag,
+            }
+
+    def _collect_knowledge_hints(
+        self,
+        fault_domain: str | None = None,
+        target_id: str | None = None,
+        limit: int = 4,
+    ) -> list[str]:
+        """Query resolved/rejected incident history as operational knowledge-base precedents."""
+        hints: list[str] = []
+        seen: set[str] = set()
+        with self._state_lock:
+            recent_ids = list(reversed(self._incident_order))[:20]
+            for inc_id in recent_ids:
+                rec = self._incidents.get(inc_id)
+                if not rec:
+                    continue
+                bundle = rec.get("bundle", {})
+                verdict = rec.get("verdict", {})
+                rec_dom = str(bundle.get("fault_domain", ""))
+                rec_target = str(bundle.get("intent", {}).get("target_id", ""))
+                rec_root = str(bundle.get("root_service_id", ""))
+                if (
+                    fault_domain
+                    and fault_domain != "unknown"
+                    and rec_dom != fault_domain
+                    and not (target_id and (rec_target == target_id or rec_root == target_id))
+                ):
+                    continue
+                hold = rec.get("hold_verification") or {}
+                alt = hold.get("alternative_strategy")
+                eop_id = bundle.get("intent", {}).get("eop_id", "")
+                line = (
+                    f"{inc_id}: domain={rec_dom} target={rec_target} eop={eop_id} "
+                    f"verdict={verdict.get('status', '')} exec={rec.get('execution_status', '')}"
+                )
+                if alt:
+                    line += f" fallback={str(alt)[:90]}"
+                if line not in seen:
+                    seen.add(line)
+                    hints.append(line)
+                if len(hints) >= limit:
+                    break
+        return hints
+
+    def _has_pending_hitl_for_services(self, services: set[str]) -> bool:
+        with self._state_lock:
+            for inc_id in reversed(self._incident_order):
+                rec = self._incidents.get(inc_id)
+                if not rec or rec.get("execution_status") != "pending_hitl":
+                    continue
+                if not services:
+                    return True
+                b = rec.get("bundle", {})
+                cand = {
+                    str(b.get("root_service_id", "")),
+                    str(b.get("symptom_service_id", "")),
+                    str(b.get("intent", {}).get("target_id", "")),
+                }
+                if cand & services:
+                    return True
+        return False
+
+    def scan_and_heal_once(
+        self,
+        *,
+        fast_hold: bool | None = None,
+        blocking: bool = True,
+    ) -> dict[str, Any]:
+        """Observe live telemetry -> detect anomaly -> run autonomous investigation/TVK/remediation."""
+        snapshot = self.telemetry.fetch_snapshot()
+        report = detect_anomalies(snapshot, detector=self.detector)
+        scan_ts = datetime.now(timezone.utc).isoformat()
+        with self._monitor_lock:
+            self._scans_completed += 1
+            self._last_scan_at = scan_ts
+            self._last_scan_healthy = bool(report.is_healthy)
+
+        if report.is_healthy:
+            return {
+                "status": "healthy_no_action",
+                "scanned_at": scan_ts,
+                "anomalies": 0,
+                "dedup_keys": [],
+            }
+
+        fingerprint = "|".join(sorted(report.dedup_keys or [report.suggested_domain.value]))
+        affected = {a.service_id for a in report.anomalies if a.service_id}
+        if self._has_pending_hitl_for_services(affected):
+            return {
+                "status": "skipped_pending_hitl",
+                "scanned_at": scan_ts,
+                "anomalies": len(report.anomalies),
+                "dedup_keys": list(report.dedup_keys),
+            }
+
+        now_mono = time.monotonic()
+        with self._monitor_lock:
+            last_ts = self._auto_cooldowns.get(fingerprint)
+            if last_ts is not None and (now_mono - last_ts) < self.monitor_cooldown_sec:
+                return {
+                    "status": "skipped_cooldown",
+                    "scanned_at": scan_ts,
+                    "anomalies": len(report.anomalies),
+                    "dedup_keys": list(report.dedup_keys),
+                }
+
+        acquired = self._scenario_lock.acquire(blocking=blocking)
+        if not acquired:
+            return {
+                "status": "skipped_busy",
+                "scanned_at": scan_ts,
+                "anomalies": len(report.anomalies),
+                "dedup_keys": list(report.dedup_keys),
+            }
+        try:
+            fresh_snapshot = self.telemetry.fetch_snapshot()
+            fresh_report = detect_anomalies(fresh_snapshot, detector=self.detector)
+            if fresh_report.is_healthy:
+                return {
+                    "status": "healthy_no_action",
+                    "scanned_at": datetime.now(timezone.utc).isoformat(),
+                    "anomalies": 0,
+                    "dedup_keys": [],
+                }
+            resolved_fast = self.monitor_fast_hold if fast_hold is None else fast_hold
+            record = self._run_standard_cycle(
+                scenario=f"autonomous:{fresh_report.suggested_domain.value}",
+                fast_hold=resolved_fast,
+            )
+            with self._monitor_lock:
+                self._auto_cooldowns[fingerprint] = time.monotonic()
+                self._autonomous_triggers += 1
+                self._last_auto_incident_id = record["incident_id"]
+            return {
+                "status": "autonomous_cycle_executed",
+                "scanned_at": datetime.now(timezone.utc).isoformat(),
+                "anomalies": len(fresh_report.anomalies),
+                "dedup_keys": list(fresh_report.dedup_keys),
+                "incident": record,
+            }
+        finally:
+            self._scenario_lock.release()
+
+    def record_external_verification(
+        self,
+        bundle: CausalProofBundle,
+        verdict: VerificationVerdict,
+        snapshot: Any,
+    ) -> dict[str, Any]:
+        """Persist externally verified /api/v1/verify bundles into incident dossiers & UI stream."""
+        with self._state_lock:
+            existing = self._incidents.get(bundle.incident_id)
+            if existing is not None:
+                return existing
+
+        if verdict.status == VerdictStatus.APPROVED_AUTO and verdict.approved_to_execute:
+            exec_status = "verified_approved_auto"
+        elif verdict.status == VerdictStatus.AWAITING_HITL:
+            exec_status = "pending_hitl"
+        else:
+            exec_status = "blocked"
+
+        record = self._assemble_record(
+            incident_id=bundle.incident_id,
+            scenario=f"api_verify:{bundle.fault_domain.value}",
+            bundle=bundle,
+            verdict=verdict,
+            execution_status=exec_status,
+            hold_res=None,
+            snapshot_before=snapshot,
+            knowledge_hints=self._collect_knowledge_hints(
+                fault_domain=bundle.fault_domain.value,
+                target_id=bundle.intent.target_id,
+            ),
+            ai_diagnostics={
+                "provider": "external_api",
+                "model": bundle.ai_model,
+                "scrub_redactions": 0,
+                "attempts": 1,
+                "retries_used": bundle.retry_count,
+                "fallback_used": False,
+                "fallback_reason": None,
+                "latency_ms": verdict.verified_latency_ms,
+                "knowledge_hints_used": 0,
+            },
+        )
+        return self._store_incident(record)
 
     def _store_incident(self, record: dict[str, Any]) -> dict[str, Any]:
         with self._state_lock:
@@ -256,6 +542,8 @@ class ControlPlaneOrchestrator:
         execution_status: str,
         hold_res: HoldWindowResult | None,
         snapshot_before: Any,
+        knowledge_hints: list[str] | None = None,
+        ai_diagnostics: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         ledger_entries = self.kernel.ledger.list_entries(incident_id=incident_id)
         postmortem = generate_postmortem(bundle, verdict, ledger_entries)
@@ -264,6 +552,9 @@ class ControlPlaneOrchestrator:
         snap_data = snapshot_before.model_dump(mode="json")
         scrubbed_alerts, _ = scrub_alerts(list(snap_data.get("active_alerts", [])))
         snap_data["active_alerts"] = scrubbed_alerts
+        resolved_diag = ai_diagnostics
+        if resolved_diag is None and self.investigator.last_diagnostics is not None:
+            resolved_diag = asdict(self.investigator.last_diagnostics)
         return {
             "incident_id": incident_id,
             "scenario": scenario,
@@ -274,6 +565,8 @@ class ControlPlaneOrchestrator:
             "postmortem": postmortem,
             "postmortem_markdown": postmortem_markdown,
             "dora_report": dora_report,
+            "knowledge_hints": list(knowledge_hints or []),
+            "ai_diagnostics": resolved_diag,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "snapshot": snap_data,
         }
@@ -340,12 +633,22 @@ class ControlPlaneOrchestrator:
         def _dry_run_checker(intent: RemediationIntent) -> tuple[bool, str]:
             return self.actuator.dry_run(intent, incident_id=inc_id)
 
+        top_span_svc = (
+            max(snapshot.spans, key=lambda sp: sp.anomaly_zscore).service_id
+            if snapshot.spans
+            else None
+        )
+        knowledge_hints = self._collect_knowledge_hints(
+            fault_domain=scenario.split(":", 1)[-1],
+            target_id=top_span_svc,
+        )
         bundle, verdict = self.investigator.investigate_with_tvk_feedback(
             snapshot,
             inc_id,
             self.kernel.tvk,
             simulate_compromised_llm=simulate_compromised_llm,
             dry_run_checker=_dry_run_checker,
+            historical_hints=knowledge_hints,
         )
         hold_res: HoldWindowResult | None = None
 
@@ -410,6 +713,7 @@ class ControlPlaneOrchestrator:
             execution_status=exec_status,
             hold_res=hold_res,
             snapshot_before=snapshot,
+            knowledge_hints=knowledge_hints,
         )
         return self._store_incident(record)
 
@@ -508,6 +812,8 @@ class ControlPlaneOrchestrator:
                 if self._conn is not None:
                     self._conn.execute("DELETE FROM incident_dossiers")
                     self._conn.commit()
+            with self._monitor_lock:
+                self._auto_cooldowns.clear()
             self.dora_hook.clear_reports()
             snap = self.telemetry.fetch_snapshot()
             snap_data = snap.model_dump(mode="json")
@@ -591,6 +897,8 @@ class ControlPlaneOrchestrator:
                 execution_status=exec_status,
                 hold_res=hold_res,
                 snapshot_before=snapshot_after,
+                knowledge_hints=record.get("knowledge_hints"),
+                ai_diagnostics=record.get("ai_diagnostics"),
             )
             return self._store_incident(updated)
         finally:
@@ -646,6 +954,8 @@ class ControlPlaneOrchestrator:
                 execution_status="rejected_by_operator",
                 hold_res=None,
                 snapshot_before=snapshot_now,
+                knowledge_hints=record.get("knowledge_hints"),
+                ai_diagnostics=record.get("ai_diagnostics"),
             )
             return self._store_incident(updated)
         finally:
@@ -676,8 +986,8 @@ def wire_control_plane(
     resolved_investigator = investigator or UntrustedGenAIInvestigator()
     dev_secret = "dev-local-change-in-prod-32bytes"
     root_secret = hmac_secret or os.getenv("SENTINEL_HMAC_SECRET", dev_secret)
-    if os.getenv("SENTINEL_ENV", "sandbox").lower() == "prod" and root_secret == dev_secret:
-        raise RuntimeError("SENTINEL_HMAC_SECRET must be set explicitly in prod")
+    if strict_secrets_required() and root_secret == dev_secret:
+        raise RuntimeError("SENTINEL_HMAC_SECRET must be set explicitly in strict mode")
     derived_hmac_secret = hmac.new(
         root_secret.encode("utf-8"), b"sentinel-hitl-v1", hashlib.sha256
     ).hexdigest()
@@ -771,6 +1081,22 @@ def wire_control_plane(
     ) -> list[dict[str, Any]]:
         _require_read_auth_if_configured(x_control_plane_token)
         return resolved_dora.list_reports()
+
+    @api.get("/monitor/status")
+    def get_monitor_status(
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> dict[str, Any]:
+        _require_read_auth_if_configured(x_control_plane_token)
+        return orchestrator.get_monitor_status()
+
+    @api.post("/monitor/scan")
+    def scan_monitor(
+        req: MonitorScanRequest | None = None,
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> dict[str, Any]:
+        _require_cp_token(x_control_plane_token)
+        resolved = req or MonitorScanRequest()
+        return orchestrator.scan_and_heal_once(fast_hold=resolved.fast_hold, blocking=True)
 
     @api.post("/demo/trigger")
     def trigger_demo(

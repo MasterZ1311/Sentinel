@@ -26,6 +26,7 @@ from sentinel_pcc.contracts import (
 from sentinel_pcc.extensions import ExtensionRegistry, build_default_registry
 from sentinel_pcc.latch import ErlangRecurrenceLatch
 from sentinel_pcc.ledger import PoEMLedger
+from sentinel_pcc.remediation.actuator import strict_secrets_required
 from sentinel_pcc.taint import SignedInventoryRegistry, TaintValidationError
 from sentinel_pcc.tvk import TrustedVerificationKernel
 
@@ -89,11 +90,10 @@ def resolve_cors_origins() -> list[str]:
 
 
 def resolve_control_plane_token() -> str:
-    """Resolve control plane auth token, failing closed if missing/default in prod."""
-    env = os.getenv("SENTINEL_ENV", "sandbox").lower()
+    """Resolve control plane auth token, failing closed if missing/default in prod or strict mode."""
     token = os.getenv("SENTINEL_CONTROL_PLANE_TOKEN", _DEV_CP_TOKEN_DEFAULT)
-    if env == "prod" and (not token or token == _DEV_CP_TOKEN_DEFAULT):
-        raise RuntimeError("SENTINEL_CONTROL_PLANE_TOKEN must be set explicitly in prod")
+    if strict_secrets_required() and (not token or token == _DEV_CP_TOKEN_DEFAULT):
+        raise RuntimeError("SENTINEL_CONTROL_PLANE_TOKEN must be set explicitly in strict mode")
     return token
 
 
@@ -138,8 +138,8 @@ def build_kernel_state(
 ) -> KernelState:
     """Initialize wired Layer 0 Base Solution dependencies."""
     secret = hmac_secret or os.getenv("SENTINEL_HMAC_SECRET", _DEV_HMAC_DEFAULT)
-    if os.getenv("SENTINEL_ENV", "sandbox").lower() == "prod" and secret == _DEV_HMAC_DEFAULT:
-        raise RuntimeError("SENTINEL_HMAC_SECRET must be set explicitly in prod")
+    if strict_secrets_required() and secret == _DEV_HMAC_DEFAULT:
+        raise RuntimeError("SENTINEL_HMAC_SECRET must be set explicitly in strict mode")
     db_path = ledger_path or os.getenv("SENTINEL_LEDGER_PATH", ":memory:")
     alpha = float(os.getenv("SENTINEL_N1_ALPHA", "0.75"))
     ttl = float(os.getenv("SENTINEL_TELEMETRY_TTL_SEC", "10.0"))
@@ -173,13 +173,19 @@ def create_app(state: KernelState | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def _lifespan(fast_app: FastAPI):
-        yield
         orch = getattr(fast_app.state, "orchestrator", None)
-        if orch is not None and hasattr(orch, "close"):
-            orch.close()
-        ks.inventory.close()
-        ks.latch.close()
-        ks.ledger.close()
+        if orch is not None and hasattr(orch, "start_monitor"):
+            orch.start_monitor()
+        try:
+            yield
+        finally:
+            if orch is not None and hasattr(orch, "stop_monitor"):
+                orch.stop_monitor()
+            if orch is not None and hasattr(orch, "close"):
+                orch.close()
+            ks.inventory.close()
+            ks.latch.close()
+            ks.ledger.close()
 
     app = FastAPI(
         title="Sentinel-PCC Control Plane (Layer 0 Base)",
@@ -270,13 +276,17 @@ def create_app(state: KernelState | None = None) -> FastAPI:
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ) -> VerificationVerdict:
         try:
-            return ks.tvk.verify(
+            verdict = ks.tvk.verify(
                 bundle=req.bundle,
                 snapshot=req.snapshot,
                 idempotency_key=idempotency_key,
             )
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        orch = getattr(app.state, "orchestrator", None)
+        if orch is not None and hasattr(orch, "record_external_verification"):
+            orch.record_external_verification(req.bundle, verdict, req.snapshot)
+        return verdict
 
     @app.get("/api/v1/ledger", response_model=list[PoEMLedgerEntry])
     def get_ledger(

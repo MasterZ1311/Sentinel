@@ -192,6 +192,35 @@ export interface HoldVerification {
   summary: string;
 }
 
+export interface InvestigatorDiagnostics {
+  provider: string;
+  model: string;
+  scrub_redactions: number;
+  attempts: number;
+  retries_used: number;
+  fallback_used: boolean;
+  fallback_reason?: string | null;
+  latency_ms: number;
+  knowledge_hints_used?: number;
+}
+
+export interface MonitorStatus {
+  enabled: boolean;
+  running: boolean;
+  interval_sec: number;
+  cooldown_sec: number;
+  fast_hold: boolean;
+  scans_completed: number;
+  autonomous_triggers: number;
+  last_scan_at?: string | null;
+  last_scan_healthy: boolean;
+  last_auto_incident_id?: string | null;
+  active_cooldowns: Record<string, number>;
+  llm_provider: string;
+  llm_model: string;
+  last_investigator_diagnostics?: InvestigatorDiagnostics | null;
+}
+
 export interface IncidentRecord {
   incident_id: string;
   scenario: string;
@@ -202,6 +231,8 @@ export interface IncidentRecord {
   postmortem?: Record<string, unknown> | string | null;
   postmortem_markdown?: string | null;
   dora_report?: Record<string, unknown> | null;
+  knowledge_hints?: string[];
+  ai_diagnostics?: InvestigatorDiagnostics | null;
   created_at: string;
   snapshot?: TelemetrySnapshot;
 }
@@ -259,4 +290,13 @@ export interface ControlPlaneState {
   ledgerVerify: LedgerVerifyResult;
   eops: SymptomEOP[];
   extensions: ExtensionsSummary;
+  monitorStatus?: MonitorStatus;
+}
+
+export interface MonitorScanResult {
+  status: string;
+  scanned_at: string;
+  anomalies: number;
+  dedup_keys: string[];
+  incident?: IncidentRecord;
 }

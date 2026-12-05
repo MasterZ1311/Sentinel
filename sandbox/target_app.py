@@ -156,7 +156,10 @@ def _scenario_payload(scenario: str) -> dict[str, Any]:
                 "oom_pressure_orders_service:mem_util=0.90",
                 "gateway_tail_latency_elevated",
             ],
-            "untrusted_logs": [],
+            "untrusted_logs": [
+                "[orders-service] WARN memory_pressure mem_util=0.90 gc_pause_ms=420 sha=a1b2c3d4",
+                "[api-gateway] WARN upstream_latency p99_ms=290.0 route=/orders",
+            ],
             "spans": [
                 {
                     "span_id": "sp-oom-root",
@@ -203,7 +206,10 @@ def _scenario_payload(scenario: str) -> dict[str, Any]:
                 "deploy_regression_sha=bad99999",
                 "orders_n_plus_1_latency_spike",
             ],
-            "untrusted_logs": [],
+            "untrusted_logs": [
+                "[orders-service] ERROR deploy_regression sha=bad99999 p99_ms=640.0 err_rate=0.08",
+                "[api-gateway] ERROR upstream_5xx route=/orders status=502",
+            ],
             "spans": [
                 {
                     "span_id": "sp-sha-root",
@@ -263,7 +269,10 @@ def _scenario_payload(scenario: str) -> dict[str, Any]:
                 "orders_db_wait_queue_high",
                 "gateway_5xx_spike",
             ],
-            "untrusted_logs": [],
+            "untrusted_logs": [
+                "[orders-db] WARN connection_pool_saturated active=78/100 wait_queue=34",
+                "[orders-service] ERROR db_acquire_timeout p99_ms=490.0",
+            ],
             "spans": [
                 {
                     "span_id": "sp-db-root",
@@ -365,7 +374,10 @@ def _scenario_payload(scenario: str) -> dict[str, Any]:
             "traffic_burst_orders_service:cpu=0.88",
             "gateway_p99_elevated",
         ],
-        "untrusted_logs": [],
+        "untrusted_logs": [
+            "[orders-service] WARN ingress_burst cpu_util=0.88 rps_surge=2.6x",
+            "[api-gateway] WARN elevated_tail_latency p99_ms=340.0",
+        ],
         "spans": [
             {
                 "span_id": "sp-spike-root",

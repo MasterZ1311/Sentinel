@@ -3,6 +3,7 @@ import type {
   DemoScenarioId,
   EvalSummary,
   IncidentRecord,
+  MonitorScanResult,
   PoEMLedgerEntry,
   ServiceNode,
   SymptomEOP,
@@ -330,6 +331,22 @@ class MockControlPlane {
         actuators: ["preview-dryrun-actuator"],
         eval_hook_count: ["1"],
       },
+      monitorStatus: {
+        enabled: true,
+        running: true,
+        interval_sec: 5.0,
+        cooldown_sec: 30.0,
+        fast_hold: true,
+        scans_completed: 1,
+        autonomous_triggers: 0,
+        last_scan_at: nowIso,
+        last_scan_healthy: true,
+        last_auto_incident_id: null,
+        active_cooldowns: {},
+        llm_provider: "mock",
+        llm_model: "mock-investigator-v1",
+        last_investigator_diagnostics: null,
+      },
     };
   }
 
@@ -366,8 +383,35 @@ class MockControlPlane {
   ): { incident: IncidentRecord; state: ControlPlaneState } {
     const next = structuredClone(this.state);
     const incident = this.applyScenarioInternal(next, scenario, fastHold);
+    if (next.monitorStatus) {
+      next.monitorStatus.scans_completed += 1;
+      next.monitorStatus.last_scan_at = new Date().toISOString();
+      next.monitorStatus.last_scan_healthy = next.telemetry.anomaly_report.anomalies.length === 0;
+    }
     this.state = next;
     return { incident: structuredClone(incident), state: structuredClone(next) };
+  }
+
+  public scan(fastHold = true): { result: MonitorScanResult; state: ControlPlaneState } {
+    const next = structuredClone(this.state);
+    const nowIso = new Date().toISOString();
+    const isHealthy = next.telemetry.anomaly_report.anomalies.length === 0;
+    if (next.monitorStatus) {
+      next.monitorStatus.fast_hold = fastHold;
+      next.monitorStatus.scans_completed += 1;
+      next.monitorStatus.last_scan_at = nowIso;
+      next.monitorStatus.last_scan_healthy = isHealthy;
+    }
+    this.state = next;
+    return {
+      result: {
+        status: isHealthy ? "healthy_no_action" : "skipped_pending_hitl",
+        scanned_at: nowIso,
+        anomalies: next.telemetry.anomaly_report.anomalies.length,
+        dedup_keys: next.telemetry.anomaly_report.dedup_keys,
+      },
+      state: structuredClone(next),
+    };
   }
 
   public approve(
