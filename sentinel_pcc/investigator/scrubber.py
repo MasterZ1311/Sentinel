@@ -161,6 +161,14 @@ def scrub_text(text: str) -> ScrubResult:
     def _replace_high_entropy(match: re.Match[str]) -> str:
         nonlocal total
         token = match.group(0)
+        eq_idx = token.find("=")
+        if eq_idx != -1 and token[eq_idx:].strip("=") != "":
+            lhs, rhs = token[:eq_idx], token[eq_idx + 1 :]
+            if not _is_high_entropy_custom_secret(rhs):
+                return token
+            total += 1
+            categories["high_entropy_secret"] = categories.get("high_entropy_secret", 0) + 1
+            return f"{lhs}=[REDACTED_HIGH_ENTROPY]"
         if not _is_high_entropy_custom_secret(token):
             return token
         total += 1

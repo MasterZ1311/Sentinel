@@ -352,7 +352,7 @@ class AnomalyDetector:
                 continue
 
             domain, mkey, mval, threshold, dom_z = finding
-            st = stats_map[mkey]
+            st = stats_map.get(mkey)
             alert_key = f"{node.service_id}:{domain.value}"
             candidates.append(
                 AnomalyAlert(
@@ -362,7 +362,7 @@ class AnomalyDetector:
                     metric_value=round(mval, 4),
                     threshold=threshold,
                     zscore=round(dom_z, 3),
-                    ewma=round(st.ewma, 4),
+                    ewma=round(st.ewma if st is not None else mval, 4),
                     severity="critical",
                     fault_domain=domain,
                     suppressed_count=0,
