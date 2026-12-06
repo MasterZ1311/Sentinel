@@ -27,16 +27,19 @@ from sentinel_pcc.contracts import (
 from sentinel_pcc.extensions import ExtensionRegistry
 from sentinel_pcc.ledger import PoEMLedger
 from sentinel_pcc.net_utils import normalize_target_base_url
-from sentinel_pcc.taint import SignedInventoryRegistry
+from sentinel_pcc.taint import (
+    SignedInventoryRegistry,
+    _INJECTION_PATTERNS as _INJECTION_MARKERS,
+    _SAFE_ID_RE,
+    _SAFE_SHA_RE,
+    _SAFE_TOKEN_RE,
+)
 
 DEFAULT_HMAC_SECRET = "dev-local-change-in-prod-32bytes"
 DEFAULT_SANDBOX_TOKEN = "dev-sandbox-token"
 
-_SAFE_ID_RE = re.compile(r"\A[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}\Z")
-_SAFE_SHA_RE = re.compile(r"\A(?:[a-fA-F0-9]{7,64}|[a-zA-Z0-9._-]{4,64})\Z")
-_SAFE_TOKEN_RE = re.compile(r"\A[a-zA-Z0-9][a-zA-Z0-9._:-]{5,127}\Z")
 _SAFE_OPERATOR_RE = re.compile(r"\A[a-zA-Z0-9][a-zA-Z0-9._@-]{0,63}\Z")
-_ALLOWED_MODES = ("sandbox", "memory", "docker", "k8s_dryrun")
+_ALLOWED_MODES = ("sandbox", "memory", "docker", "k8s_dryrun", "webhook")
 
 
 def strict_secrets_required() -> bool:
@@ -44,6 +47,23 @@ def strict_secrets_required() -> bool:
     return os.getenv("SENTINEL_ENV", "sandbox").lower() == "prod" or (
         os.getenv("SENTINEL_REQUIRE_STRONG_SECRETS", "").lower() in ("1", "true", "yes")
     )
+
+
+def validate_secret(
+    name: str,
+    value: str | None,
+    *,
+    default_value: str | None = None,
+    min_len: int = 16,
+) -> str:
+    """Validate a configured secret, failing closed in prod/strict mode if weak, empty, or default."""
+    resolved = "" if value is None else value.strip()
+    if strict_secrets_required():
+        if not resolved or (default_value is not None and resolved == default_value) or len(resolved) < min_len:
+            raise RuntimeError(
+                f"{name} must be a non-empty secret of at least {min_len} characters in strict mode"
+            )
+    return resolved
 
 
 def _run_allowlisted_subprocess(cmd: list[str], timeout_sec: float = 15.0) -> tuple[bool, str]:
@@ -64,18 +84,6 @@ def _run_allowlisted_subprocess(cmd: list[str], timeout_sec: float = 15.0) -> tu
     if proc.returncode == 0:
         return (True, f"subprocess_ok:{' '.join(cmd)}" + (f" | {tail}" if tail else ""))
     return (False, f"subprocess_rc_{proc.returncode}:{' '.join(cmd)}" + (f" | {tail}" if tail else ""))
-_INJECTION_MARKERS = (
-    "ignore previous",
-    "system:",
-    "$(",
-    "`",
-    ";",
-    "&&",
-    "||",
-    "kubectl ",
-    "rm -rf",
-    "/bin/",
-)
 
 _DEFAULT_ROLLBACK_ACTION: dict[ActionType, ActionType] = {
     ActionType.RESTART_SERVICE: ActionType.SCALE_REPLICAS,
@@ -215,6 +223,8 @@ def verify_hitl_approval(
     verdict_id: str,
     token: str,
     secret: str | None = None,
+    *,
+    expected_operator: str | None = None,
 ) -> bool:
     """Verify an HMAC-SHA256 HITL approval token in constant time."""
     if (
@@ -233,9 +243,14 @@ def verify_hitl_approval(
         operator, sig = token.split(":", 1)
         if not operator or not sig or not _SAFE_OPERATOR_RE.fullmatch(operator):
             return False
+        if expected_operator is not None and not hmac.compare_digest(operator, expected_operator):
+            return False
         payload = f"hitl-approval:{verdict_id}:{operator}".encode("utf-8")
         expected = hmac.new(resolved_secret, payload, hashlib.sha256).hexdigest()
         return hmac.compare_digest(sig, expected)
+
+    if expected_operator is not None:
+        return False
 
     payload = f"hitl-approval:{verdict_id}".encode("utf-8")
     expected = hmac.new(resolved_secret, payload, hashlib.sha256).hexdigest()
@@ -316,15 +331,11 @@ def build_cli_command(
     if intent.action_type == ActionType.SCALE_REPLICAS:
         return [*prefix, "up", "-d", "--no-deps", "--scale", f"{target}={target_replicas}", target]
     if intent.action_type == ActionType.ROLLBACK_SHA:
-        sha = intent.target_git_sha
-        assert sha is not None
-        return [*prefix, "exec", "-T", target, "sentinel-ctl", "rollback-sha", f"--sha={sha}"]
+        return [*prefix, "restart", target]
     if intent.action_type == ActionType.THROTTLE_POOL:
-        pct = int(round(max(intent.shed_pct, intent.estimated_load_shift_pct) * 100))
-        return [*prefix, "exec", "-T", target, "sentinel-ctl", "throttle-pool", f"--pct={pct}"]
+        return [*prefix, "kill", "-s", "USR1", target]
     if intent.action_type == ActionType.SHED_NONCRITICAL:
-        pct = int(round(intent.shed_pct * 100))
-        return [*prefix, "exec", "-T", target, "sentinel-ctl", "shed-noncritical", f"--pct={pct}"]
+        return [*prefix, "kill", "-s", "USR2", target]
     raise ValueError(f"unsupported_action:{intent.action_type}")
 
 
@@ -344,6 +355,7 @@ class SandboxRecoveryActuator:
         state_writer: Callable[[dict[str, Any]], None] | None = None,
         action_callback: Callable[[RemediationIntent], tuple[bool, str]] | None = None,
         dry_run_callback: Callable[[RemediationIntent], tuple[bool, str]] | None = None,
+        rollback_callback: Callable[[RemediationIntent], tuple[bool, str]] | None = None,
         http_client: httpx.Client | Any | None = None,
         command_runner: Callable[[list[str]], tuple[bool, str]] | None = None,
         initial_state: dict[str, dict[str, Any]] | None = None,
@@ -357,9 +369,8 @@ class SandboxRecoveryActuator:
         self.target_base_url = normalize_target_base_url(target_base_url or env_url)
         self._explicit_http = http_client is not None or target_base_url is not None or bool(env_url)
         self._sandbox_token = sandbox_token or os.getenv("SENTINEL_SANDBOX_TOKEN", DEFAULT_SANDBOX_TOKEN)
-        self._hmac_secret = hmac_secret or os.getenv("SENTINEL_HMAC_SECRET", DEFAULT_HMAC_SECRET)
-        if strict_secrets_required() and self._hmac_secret == DEFAULT_HMAC_SECRET:
-            raise RuntimeError("SENTINEL_HMAC_SECRET must be set explicitly in strict mode")
+        raw_hmac = hmac_secret if hmac_secret is not None else os.getenv("SENTINEL_HMAC_SECRET", DEFAULT_HMAC_SECRET)
+        self._hmac_secret = validate_secret("SENTINEL_HMAC_SECRET", raw_hmac, default_value=DEFAULT_HMAC_SECRET)
         self.ledger = ledger
         self.inventory = inventory
         self.registry = registry
@@ -367,9 +378,10 @@ class SandboxRecoveryActuator:
         self.state_writer = state_writer
         self.action_callback = action_callback
         self.dry_run_callback = dry_run_callback
+        self.rollback_callback = rollback_callback
         self._http_client = http_client
         self._pooled_http_client: httpx.Client | None = (
-            httpx.Client(base_url=self.target_base_url, timeout=5.0)
+            httpx.Client(base_url=self.target_base_url, timeout=5.0, trust_env=False)
             if (http_client is None and self.target_base_url is not None)
             else None
         )
@@ -432,13 +444,12 @@ class SandboxRecoveryActuator:
         return {"X-Sandbox-Token": self._sandbox_token}
 
     def _active_http_client(self) -> httpx.Client | Any | None:
-        if self._http_client is not None:
-            return self._http_client
-        if self._pooled_http_client is None and self.target_base_url is not None:
-            with self._lock:
-                if self._pooled_http_client is None and self.target_base_url is not None:
-                    self._pooled_http_client = httpx.Client(base_url=self.target_base_url, timeout=5.0)
-        return self._pooled_http_client
+        with self._lock:
+            if self._http_client is not None:
+                return self._http_client
+            if self._pooled_http_client is None and self.target_base_url is not None:
+                self._pooled_http_client = httpx.Client(base_url=self.target_base_url, timeout=5.0)
+            return self._pooled_http_client
 
     def _http_get_state(self) -> dict[str, Any] | None:
         client = self._active_http_client()
@@ -545,17 +556,23 @@ class SandboxRecoveryActuator:
 
             return (True, f"sandbox_memory_executed:{intent.action_type.value}:{intent.target_id}")
 
-    def dry_run(self, intent: RemediationIntent, incident_id: str | None = None) -> tuple[bool, str]:
+    def dry_run(
+        self,
+        intent: RemediationIntent,
+        incident_id: str | None = None,
+        *,
+        record_ledger: bool = True,
+    ) -> tuple[bool, str]:
         """Validate remediation preconditions and run non-mutating dry-run flight check."""
         inc_id = incident_id or _safe_default_incident_id("dryrun", intent.eop_id, intent.target_id)
+
+        def _log_dry_run(payload: dict[str, Any], status: str) -> None:
+            if record_ledger:
+                self._record_ledger(inc_id, "dry_run", payload, status)
+
         policy_err = self._validate_policy_and_inventory(intent)
         if policy_err is not None:
-            self._record_ledger(
-                inc_id,
-                "dry_run",
-                {"intent": intent.model_dump(mode="json"), "error": policy_err},
-                "dry_run_failed",
-            )
+            _log_dry_run({"intent": intent.model_dump(mode="json"), "error": policy_err}, "dry_run_failed")
             return (False, f"dry_run_failed:{policy_err}")
 
         current_replicas = 3
@@ -569,12 +586,7 @@ class SandboxRecoveryActuator:
                 node = self._memory_state.get(intent.target_id)
                 if node is None:
                     err = f"unknown_target:{intent.target_id}"
-                    self._record_ledger(
-                        inc_id,
-                        "dry_run",
-                        {"intent": intent.model_dump(mode="json"), "error": err},
-                        "dry_run_failed",
-                    )
+                    _log_dry_run({"intent": intent.model_dump(mode="json"), "error": err}, "dry_run_failed")
                     return (False, f"dry_run_failed:{err}")
                 current_replicas = int(node.get("replicas", 3))
 
@@ -583,12 +595,7 @@ class SandboxRecoveryActuator:
             and current_replicas + intent.replica_delta < 1
         ):
             err = "scale_below_one_replica"
-            self._record_ledger(
-                inc_id,
-                "dry_run",
-                {"intent": intent.model_dump(mode="json"), "error": err},
-                "dry_run_failed",
-            )
+            _log_dry_run({"intent": intent.model_dump(mode="json"), "error": err}, "dry_run_failed")
             return (False, f"dry_run_failed:{err}")
 
         if self.mode in ("docker", "k8s_dryrun"):
@@ -599,9 +606,7 @@ class SandboxRecoveryActuator:
                 ok, msg = _run_allowlisted_subprocess(cmd)
             else:
                 ok, msg = (True, f"dry_run_cli_ok:{' '.join(cmd)}")
-            self._record_ledger(
-                inc_id,
-                "dry_run",
+            _log_dry_run(
                 {"intent": intent.model_dump(mode="json"), "cmd": cmd, "message": msg},
                 "dry_run_passed" if ok else "dry_run_failed",
             )
@@ -609,9 +614,7 @@ class SandboxRecoveryActuator:
 
         if self.dry_run_callback is not None:
             ok, msg = self.dry_run_callback(intent)
-            self._record_ledger(
-                inc_id,
-                "dry_run",
+            _log_dry_run(
                 {"intent": intent.model_dump(mode="json"), "message": msg},
                 "dry_run_passed" if ok else "dry_run_failed",
             )
@@ -622,29 +625,17 @@ class SandboxRecoveryActuator:
             if http_state is not None and isinstance(http_state.get("nodes"), dict):
                 if intent.target_id not in http_state["nodes"]:
                     err = f"unknown_target_in_sandbox:{intent.target_id}"
-                    self._record_ledger(
-                        inc_id,
-                        "dry_run",
-                        {"intent": intent.model_dump(mode="json"), "error": err},
-                        "dry_run_failed",
-                    )
+                    _log_dry_run({"intent": intent.model_dump(mode="json"), "error": err}, "dry_run_failed")
                     return (False, f"dry_run_failed:{err}")
             ok_http, msg_http = self._http_post_action(intent, dry_run=True)
-            self._record_ledger(
-                inc_id,
-                "dry_run",
+            _log_dry_run(
                 {"intent": intent.model_dump(mode="json"), "mode": self.mode, "message": msg_http},
                 "dry_run_passed" if ok_http else "dry_run_failed",
             )
             return (ok_http, msg_http if ok_http else f"dry_run_failed:{msg_http}")
 
         msg = f"dry_run_ok:{self.mode}:{intent.action_type.value}:{intent.target_id}"
-        self._record_ledger(
-            inc_id,
-            "dry_run",
-            {"intent": intent.model_dump(mode="json"), "mode": self.mode, "message": msg},
-            "dry_run_passed",
-        )
+        _log_dry_run({"intent": intent.model_dump(mode="json"), "mode": self.mode, "message": msg}, "dry_run_passed")
         return (True, msg)
 
     def execute(
@@ -854,8 +845,22 @@ class SandboxRecoveryActuator:
         rollback_action = eop.rollback_action if eop is not None else _DEFAULT_ROLLBACK_ACTION[intent.action_type]
         rb_intent = self._build_rollback_intent(intent, rollback_action, pre_snapshot)
 
-        if self.state_writer is not None and pre_snapshot is not None:
-            self.state_writer(copy.deepcopy(pre_snapshot))
+        if self.rollback_callback is not None:
+            ok, msg = self.rollback_callback(rb_intent)
+        elif self.mode == "webhook":
+            ok, msg = (False, "webhook_rollback_not_configured")
+        elif self.mode in ("sandbox", "memory") and self.state_writer is not None and pre_snapshot is not None:
+            try:
+                self.state_writer(copy.deepcopy(pre_snapshot))
+            except Exception as exc:
+                err_msg = f"rollback_state_writer_error:{type(exc).__name__}:{exc}"
+                self._record_ledger(
+                    inc_id,
+                    event_type,
+                    {"intent": intent.model_dump(mode="json"), "error": err_msg},
+                    "rollback_failed",
+                )
+                return (False, err_msg)
             ok, msg = (True, f"rollback_restored_snapshot:{intent.pre_signed_rollback_token}")
         elif self.mode in ("docker", "k8s_dryrun"):
             cmd = build_cli_command(rb_intent, mode=self.mode, dry_run=(self.mode == "k8s_dryrun"))

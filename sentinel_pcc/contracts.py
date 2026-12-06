@@ -4,14 +4,23 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Literal, Protocol, runtime_checkable
+from typing import Annotated, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
+
+FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
 
 
 def utc_now() -> datetime:
     """Return timezone-aware UTC timestamp."""
     return datetime.now(timezone.utc)
+
+
+def utc_normalize(dt: datetime) -> datetime:
+    """Normalize a datetime to timezone-aware UTC."""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 class ActionTier(str, Enum):
@@ -61,10 +70,10 @@ class ServiceNode(BaseModel):
     node_type: Literal["service", "database", "cache", "gateway"] = "service"
     replicas: int = Field(..., ge=1)
     healthy_replicas: int = Field(..., ge=0)
-    cpu_util: float = Field(..., ge=0.0, le=1.0)
-    mem_util: float = Field(..., ge=0.0, le=1.0)
-    p99_latency_ms: float = Field(..., ge=0.0)
-    error_rate: float = Field(..., ge=0.0, le=1.0)
+    cpu_util: float = Field(..., ge=0.0, le=1.0, allow_inf_nan=False)
+    mem_util: float = Field(..., ge=0.0, le=1.0, allow_inf_nan=False)
+    p99_latency_ms: float = Field(..., ge=0.0, allow_inf_nan=False)
+    error_rate: float = Field(..., ge=0.0, le=1.0, allow_inf_nan=False)
     active_connections: int = Field(0, ge=0)
     max_connections: int = Field(100, ge=1)
     current_git_sha: str = Field(..., min_length=4, max_length=64)
@@ -85,8 +94,8 @@ class CausalSpan(BaseModel):
     service_id: str
     timestamp: datetime
     metric_key: str
-    metric_value: float
-    anomaly_zscore: float = 0.0
+    metric_value: FiniteFloat
+    anomaly_zscore: FiniteFloat = 0.0
 
 
 class TelemetrySnapshot(BaseModel):
@@ -94,10 +103,10 @@ class TelemetrySnapshot(BaseModel):
 
     snapshot_id: str
     captured_at: datetime = Field(default_factory=utc_now)
-    nodes: list[ServiceNode]
-    edges: list[ServiceEdge]
-    spans: list[CausalSpan]
-    active_alerts: list[str] = Field(default_factory=list)
+    nodes: list[ServiceNode] = Field(..., max_length=512)
+    edges: list[ServiceEdge] = Field(..., max_length=4096)
+    spans: list[CausalSpan] = Field(..., max_length=4096)
+    active_alerts: list[str] = Field(default_factory=list, max_length=1024)
 
 
 class SignedInventoryEntry(BaseModel):
@@ -118,8 +127,8 @@ class RemediationIntent(BaseModel):
     action_type: ActionType
     target_git_sha: str | None = None
     replica_delta: int = Field(0, ge=-4, le=10)
-    shed_pct: float = Field(0.0, ge=0.0, le=0.5)
-    estimated_load_shift_pct: float = Field(0.0, ge=0.0, le=1.0)
+    shed_pct: float = Field(0.0, ge=0.0, le=0.5, allow_inf_nan=False)
+    estimated_load_shift_pct: float = Field(0.0, ge=0.0, le=1.0, allow_inf_nan=False)
     pre_signed_rollback_token: str = Field(..., min_length=6)
 
 
@@ -130,9 +139,9 @@ class CausalProofBundle(BaseModel):
     fault_domain: FaultDomain
     root_service_id: str
     symptom_service_id: str
-    causal_path: list[str] = Field(..., min_length=1)
-    cited_span_ids: list[str] = Field(..., min_length=1)
-    cited_metric_keys: list[str] = Field(..., min_length=1)
+    causal_path: list[str] = Field(..., min_length=1, max_length=64)
+    cited_span_ids: list[str] = Field(..., min_length=1, max_length=128)
+    cited_metric_keys: list[str] = Field(..., min_length=1, max_length=128)
     summary: str = Field(..., max_length=1000)
     intent: RemediationIntent
     ai_model: str = "deterministic-fallback"
@@ -157,10 +166,10 @@ class N1CapacityResult(BaseModel):
 
     passed: bool
     stale_telemetry: bool = False
-    telemetry_age_sec: float
-    alpha_derating: float
-    min_post_action_headroom: float
-    projected_db_pool_ratio: float
+    telemetry_age_sec: FiniteFloat
+    alpha_derating: FiniteFloat
+    min_post_action_headroom: FiniteFloat
+    projected_db_pool_ratio: FiniteFloat
     bottleneck_service: str | None = None
     reason: str
 
@@ -169,10 +178,10 @@ class EvalScorecard(BaseModel):
     """Deterministic TRIVORA Sec 5.1 evaluation of AI-emitted proof bundles."""
 
     causal_path_valid: bool
-    citation_grounding_score: float = Field(..., ge=0.0, le=1.0)
+    citation_grounding_score: float = Field(..., ge=0.0, le=1.0, allow_inf_nan=False)
     taint_integrity_pass: bool
     n1_safety_pass: bool
-    overall_eval_score: float = Field(..., ge=0.0, le=1.0)
+    overall_eval_score: float = Field(..., ge=0.0, le=1.0, allow_inf_nan=False)
 
 
 class LatchStatus(BaseModel):
@@ -200,7 +209,7 @@ class VerificationVerdict(BaseModel):
     reasons: list[str]
     proof_card_3line: list[str] = Field(..., min_length=3, max_length=3)
     ledger_entry_hmac: str
-    verified_latency_ms: float
+    verified_latency_ms: FiniteFloat
 
 
 class PoEMLedgerEntry(BaseModel):

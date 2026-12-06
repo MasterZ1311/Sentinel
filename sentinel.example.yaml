@@ -1,0 +1,27 @@
+version: "1.0"
+environment: staging
+ledger_path: ./data/poem_ledger.db
+eops_file: eops/starter_eops.yaml
+services:
+  - asset_id: checkout-api
+    asset_type: service
+    allowed_git_shas:
+      - a1b2c3d4
+    environment: staging
+  - asset_id: checkout-db
+    asset_type: database
+    allowed_git_shas:
+      - pg16-stable
+    environment: staging
+telemetry:
+  mode: push
+actuator:
+  mode: webhook
+  webhook_url: https://ops-runner.internal/sentinel/actuate
+  webhook_timeout_sec: 15.0
+guardrails:
+  alpha: 0.75
+  ttl_seconds: 10.0
+  hold_window_sec: 30.0
+  latch_max_r: 3
+  latch_window_sec: 300

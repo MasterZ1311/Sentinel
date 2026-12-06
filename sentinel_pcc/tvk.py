@@ -11,6 +11,8 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
+from pydantic import ValidationError
+
 from sentinel_pcc.contracts import (
     ActionType,
     CausalProofBundle,
@@ -109,6 +111,15 @@ class TrustedVerificationKernel:
             wait_slot: list[Any] | None = None
             with self._idemp_lock:
                 cached = self._idempotency_cache.get(idempotency_key)
+                if cached is None and hasattr(self.ledger, "get_idempotency"):
+                    persisted = self.ledger.get_idempotency(idempotency_key)
+                    if persisted is not None:
+                        p_hash, p_json = persisted
+                        try:
+                            cached = (p_hash, VerificationVerdict.model_validate_json(p_json))
+                            self._idempotency_cache[idempotency_key] = cached
+                        except (ValidationError, ValueError):
+                            cached = None
                 if cached is not None:
                     cached_hash, cached_verdict = cached
                     if cached_hash != req_hash:
@@ -124,7 +135,8 @@ class TrustedVerificationKernel:
                     inflight_slot = [req_hash, threading.Event(), None, None]
                     self._inflight_idemp[idempotency_key] = inflight_slot
             if wait_slot is not None:
-                wait_slot[1].wait()
+                if not wait_slot[1].wait(timeout=15.0):
+                    raise TimeoutError("idempotency_inflight_wait_timeout")
                 if wait_slot[3] is not None:
                     raise wait_slot[3]
                 return wait_slot[2]  # type: ignore[return-value]
@@ -146,6 +158,8 @@ class TrustedVerificationKernel:
                 self._idempotency_cache.move_to_end(idempotency_key)
                 if len(self._idempotency_cache) > 1024:
                     self._idempotency_cache.popitem(last=False)
+                if hasattr(self.ledger, "put_idempotency"):
+                    self.ledger.put_idempotency(idempotency_key, req_hash, verdict.model_dump_json())
                 if inflight_slot is not None:
                     self._inflight_idemp.pop(idempotency_key, None)
                     inflight_slot[2] = verdict
@@ -159,14 +173,15 @@ class TrustedVerificationKernel:
 
         return verdict
 
-    def _verify_uncached(
+    def _evaluate_gates(
         self,
         bundle: CausalProofBundle,
         snapshot: TelemetrySnapshot,
+        *,
         now_ts: datetime | None,
         dry_run_checker: Callable[[RemediationIntent], tuple[bool, str]] | None,
-    ) -> VerificationVerdict:
-
+        mutate_state: bool,
+    ) -> tuple[VerificationVerdict, list[dict[str, Any]]]:
         t0 = time.perf_counter()
         reasons: list[str] = []
 
@@ -206,15 +221,17 @@ class TrustedVerificationKernel:
                 and (abs(bundle.intent.replica_delta) / max(1, target_node.replicas)) > eop.max_blast_radius_pct
             )
         )
+        eop_reasons: list[str] = []
         if eop is None:
-            reasons.append(f"eop_not_found:{bundle.intent.eop_id}")
+            eop_reasons.append(f"eop_not_found:{bundle.intent.eop_id}")
         else:
             if not eop_action_ok:
-                reasons.append(f"eop_action_forbidden:{bundle.intent.action_type.value}_for_{eop.eop_id}")
+                eop_reasons.append(f"eop_action_forbidden:{bundle.intent.action_type.value}_for_{eop.eop_id}")
             if not eop_domain_ok:
-                reasons.append(f"eop_domain_mismatch:{bundle.fault_domain.value}_for_{eop.eop_id}")
+                eop_reasons.append(f"eop_domain_mismatch:{bundle.fault_domain.value}_for_{eop.eop_id}")
             if not eop_blast_ok:
-                reasons.append(f"eop_blast_radius_exceeded:{eop.eop_id}")
+                eop_reasons.append(f"eop_blast_radius_exceeded:{eop.eop_id}")
+        reasons.extend(eop_reasons)
         eop_policy_ok = eop_action_ok and eop_domain_ok and eop_blast_ok
 
         # 5. Native Dry-Run Check.
@@ -229,7 +246,8 @@ class TrustedVerificationKernel:
             ActionType.ROLLBACK_SHA,
         )
         if (
-            is_mutating_restart
+            mutate_state
+            and is_mutating_restart
             and taint_ok
             and causal_ok
             and grounding_score >= 1.0
@@ -287,15 +305,20 @@ class TrustedVerificationKernel:
             status = VerdictStatus.APPROVED_AUTO
             approved, hitl = True, False
 
-        verdict_id = f"vrd-{uuid.uuid4().hex[:12]}"
-        ledger_entry = self.ledger.append_step(
-            incident_id=bundle.incident_id,
-            event_type="tvk_verification",
-            cpb_payload=bundle.model_dump_json(),
-            verdict_status=status.value,
-        )
-        intent_sha256 = hashlib.sha256(bundle.intent.model_dump_json().encode("utf-8")).hexdigest()
-        self.ledger.bind_verdict(verdict_id, bundle.incident_id, intent_sha256, ledger_entry.entry_hmac)
+        if mutate_state:
+            verdict_id = f"vrd-{uuid.uuid4().hex[:12]}"
+            ledger_entry = self.ledger.append_step(
+                incident_id=bundle.incident_id,
+                event_type="tvk_verification",
+                cpb_payload=bundle.model_dump_json(),
+                verdict_status=status.value,
+            )
+            intent_sha256 = hashlib.sha256(bundle.intent.model_dump_json().encode("utf-8")).hexdigest()
+            self.ledger.bind_verdict(verdict_id, bundle.incident_id, intent_sha256, ledger_entry.entry_hmac)
+            entry_hmac = ledger_entry.entry_hmac
+        else:
+            verdict_id = f"sim-{uuid.uuid4().hex[:12]}"
+            entry_hmac = "simulation-non-mutating"
 
         proof_card = [
             f"Diff/Action: {bundle.intent.action_type.value} on {bundle.intent.target_id} via {bundle.intent.eop_id} (SHA={bundle.intent.target_git_sha or current_sha})",
@@ -303,8 +326,51 @@ class TrustedVerificationKernel:
             f"N-1 & Safety: headroom={n1_res.min_post_action_headroom:.2f}, db_pool={n1_res.projected_db_pool_ratio:.2f}, rollback={bundle.intent.pre_signed_rollback_token}",
         ]
 
+        gate_checks = [
+            {
+                "gate": "taint_inventory",
+                "label": "Taint & Signed Inventory",
+                "passed": taint_ok,
+                "detail": ", ".join(taint_reasons) if taint_reasons else "Verified SHA & zero injection markers",
+            },
+            {
+                "gate": "causal_grounding",
+                "label": "Causal Path & Citations",
+                "passed": causal_ok and grounding_score >= 1.0,
+                "detail": ", ".join(causal_reasons)
+                if causal_reasons
+                else f"Reachable causal path with grounding={grounding_score:.2f}",
+            },
+            {
+                "gate": "n1_contingency",
+                "label": "Power-Grid N-1 & DB Pool",
+                "passed": n1_res.passed,
+                "detail": n1_res.reason,
+            },
+            {
+                "gate": "eop_policy",
+                "label": "Symptom EOP & Blast Radius",
+                "passed": eop_policy_ok,
+                "detail": ", ".join(eop_reasons)
+                if eop_reasons
+                else (
+                    f"{eop.eop_id} permits {bundle.intent.action_type.value}"
+                    + (" (requires HITL)" if eop and eop.requires_hitl else "")
+                ),
+            },
+            {
+                "gate": "dry_run_latch",
+                "label": "Dry-Run & Erlang Latch",
+                "passed": dry_ok and not latch_status.tripped,
+                "detail": (
+                    f"latch={latch_status.occurrences_in_window}/{latch_status.max_r} in {latch_status.window_sec}s"
+                    + ("" if dry_ok else f" | dry_run_failed:{dry_msg}")
+                ),
+            },
+        ]
+
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
-        return VerificationVerdict(
+        verdict = VerificationVerdict(
             verdict_id=verdict_id,
             incident_id=bundle.incident_id,
             status=status,
@@ -315,9 +381,50 @@ class TrustedVerificationKernel:
             latch_status=latch_status,
             reasons=reasons or ["all_5_tvk_proof_gates_passed"],
             proof_card_3line=proof_card,
-            ledger_entry_hmac=ledger_entry.entry_hmac,
+            ledger_entry_hmac=entry_hmac,
             verified_latency_ms=elapsed_ms,
         )
+        return (verdict, gate_checks)
+
+    def _verify_uncached(
+        self,
+        bundle: CausalProofBundle,
+        snapshot: TelemetrySnapshot,
+        now_ts: datetime | None,
+        dry_run_checker: Callable[[RemediationIntent], tuple[bool, str]] | None,
+    ) -> VerificationVerdict:
+        verdict, _checks = self._evaluate_gates(
+            bundle,
+            snapshot,
+            now_ts=now_ts,
+            dry_run_checker=dry_run_checker,
+            mutate_state=True,
+        )
+        return verdict
+
+    def simulate(
+        self,
+        bundle: CausalProofBundle,
+        snapshot: TelemetrySnapshot,
+        *,
+        now_ts: datetime | None = None,
+        dry_run_checker: Callable[[RemediationIntent], tuple[bool, str]] | None = None,
+    ) -> dict[str, Any]:
+        """Run non-mutating What-If evaluation across all 5 TVK gates without touching ledger or latch."""
+        verdict, gate_checks = self._evaluate_gates(
+            bundle,
+            snapshot,
+            now_ts=now_ts,
+            dry_run_checker=dry_run_checker,
+            mutate_state=False,
+        )
+        return {
+            "mutated_state": False,
+            "would_execute": bool(verdict.approved_to_execute),
+            "requires_hitl": bool(verdict.requires_hitl),
+            "verdict": verdict.model_dump(mode="json"),
+            "gate_checks": gate_checks,
+        }
 
     def eval_summary(self) -> dict[str, float | int]:
         """Aggregate deterministic TRIVORA Sec 5.1 AI evaluation statistics."""

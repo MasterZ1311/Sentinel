@@ -846,15 +846,22 @@ def create_target_app(
     target_app.state.sandbox = state_engine
     target_app.state.prom_registry = prom_registry
 
-    def _require_sandbox_token(x_sandbox_token: str | None) -> None:
-        expected = (
-            sandbox_token
-            if sandbox_token is not None
-            else os.getenv("SENTINEL_SANDBOX_TOKEN", "dev-sandbox-token")
+    def _resolve_sandbox_token() -> str:
+        raw = sandbox_token if sandbox_token is not None else os.getenv("SENTINEL_SANDBOX_TOKEN", "dev-sandbox-token")
+        resolved = "" if raw is None else raw.strip()
+        strict = os.getenv("SENTINEL_ENV", "sandbox").lower() == "prod" or (
+            os.getenv("SENTINEL_REQUIRE_STRONG_SECRETS", "").lower() in ("1", "true", "yes")
         )
+        if strict and (not resolved or resolved == "dev-sandbox-token" or len(resolved) < 16):
+            raise RuntimeError("SENTINEL_SANDBOX_TOKEN must be a non-empty >=16-char secret in strict mode")
+        return resolved
+
+    expected_sandbox_token = _resolve_sandbox_token()
+
+    def _require_sandbox_token(x_sandbox_token: str | None) -> None:
         if not x_sandbox_token or not hmac.compare_digest(
             x_sandbox_token.encode("utf-8"),
-            expected.encode("utf-8"),
+            expected_sandbox_token.encode("utf-8"),
         ):
             raise HTTPException(status_code=401, detail="invalid_or_missing_sandbox_token")
 

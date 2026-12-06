@@ -24,6 +24,12 @@ dev = [
     "pytest-asyncio>=0.24.0",
 ]
 
+[project.scripts]
+sentinel-pcc = "sentinel_pcc.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["sentinel_pcc*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

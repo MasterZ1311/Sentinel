@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 import unicodedata
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import ValidationError
@@ -30,6 +32,51 @@ from sentinel_pcc.investigator.slicer import CausalSlice, slice_snapshot
 
 MAX_TIMEOUT_SECONDS = 15.0
 MAX_RETRIES_CAP = 2
+
+
+class GlobalLLMRateLimiter:
+    """Thread-safe global token bucket capping concurrent outbound LLM quota storms."""
+
+    def __init__(self, requests_per_minute: float = 60.0, burst: float = 15.0) -> None:
+        self._lock = threading.Lock()
+        self.rpm = max(1.0, float(requests_per_minute))
+        self.capacity = max(1.0, float(burst))
+        self._tokens = self.capacity
+        self._last_refill = time.monotonic()
+
+    def reconfigure(
+        self,
+        requests_per_minute: float,
+        burst: float | None = None,
+        *,
+        reset_tokens: bool = False,
+    ) -> None:
+        with self._lock:
+            self.rpm = max(1.0, float(requests_per_minute))
+            if burst is not None:
+                self.capacity = max(1.0, float(burst))
+            if reset_tokens:
+                self._tokens = self.capacity
+                self._last_refill = time.monotonic()
+            else:
+                self._tokens = min(self._tokens, self.capacity)
+
+    def acquire(self) -> bool:
+        with self._lock:
+            now = time.monotonic()
+            elapsed = max(0.0, now - self._last_refill)
+            self._last_refill = now
+            self._tokens = min(self.capacity, self._tokens + elapsed * (self.rpm / 60.0))
+            if self._tokens >= 1.0:
+                self._tokens -= 1.0
+                return True
+            return False
+
+
+_DEFAULT_GLOBAL_LLM_LIMITER = GlobalLLMRateLimiter(
+    requests_per_minute=float(os.getenv("SENTINEL_LLM_GLOBAL_RPM", "60")),
+    burst=float(os.getenv("SENTINEL_LLM_GLOBAL_BURST", "15")),
+)
 
 _SUPPORTED_PROVIDERS = frozenset({"mock", "openai", "openai_compat", "gemini", "anthropic"})
 _DEFAULT_MODELS: dict[str, str] = {
@@ -227,6 +274,19 @@ def _classify_fault_domain(
 
     app_nodes = [n for n in snapshot.nodes if n.node_type in ("service", "gateway")] or list(snapshot.nodes)
     db_nodes = [n for n in snapshot.nodes if n.node_type in ("database", "cache")]
+    if not app_nodes:
+        fallback_node = ServiceNode(
+            service_id="unknown-service",
+            node_type="service",
+            replicas=1,
+            healthy_replicas=1,
+            cpu_util=0.0,
+            mem_util=0.0,
+            p99_latency_ms=0.0,
+            error_rate=0.0,
+            current_git_sha="unknown",
+        )
+        return FaultDomain.UNKNOWN, fallback_node
 
     # 1. Node metric features.
     if db_nodes:
@@ -316,7 +376,7 @@ def _classify_fault_domain(
 
     default_target = (
         next((n for n in causal_slice.top_anomalous_nodes if n.node_type == "service"), None)
-        or causal_slice.top_anomalous_nodes[0]
+        or (causal_slice.top_anomalous_nodes[0] if causal_slice.top_anomalous_nodes else app_nodes[0])
     )
     return best_domain, domain_targets.get(best_domain, default_target)
 
@@ -358,13 +418,20 @@ def _build_deterministic_bundle(
                     preferred_root = caller
                     break
 
-    root_id, symp_id, causal_path, cited_span_ids, cited_metric_keys = _select_grounded_endpoints(
-        snapshot, causal_slice, preferred_root
-    )
+    if causal_slice.selected_spans or snapshot.spans:
+        root_id, symp_id, causal_path, cited_span_ids, cited_metric_keys = _select_grounded_endpoints(
+            snapshot, causal_slice, preferred_root
+        )
+    else:
+        root_id = primary_node.service_id
+        symp_id = primary_node.service_id
+        causal_path = [primary_node.service_id]
+        cited_span_ids = ["sp-empty-fallback"]
+        cited_metric_keys = ["cpu_util"]
 
     # Choose EOP + safe RemediationIntent strictly from known inventory & topology bounds.
     if domain == FaultDomain.OOM_LEAK:
-        target_node = primary_node if primary_node.node_type in ("service", "gateway") else node_map[root_id]
+        target_node = primary_node if primary_node.node_type in ("service", "gateway") else node_map.get(root_id, primary_node)
         target_sha = _pick_safe_sha(target_node.service_id, target_node.current_git_sha, known_good_shas)
         intent = RemediationIntent(
             target_id=target_node.service_id,
@@ -381,7 +448,7 @@ def _build_deterministic_bundle(
             f"(mem_util={target_node.mem_util:.2f}); proposing graceful EOP-OOM-CLAMP rolling restart."
         )
     elif domain == FaultDomain.BAD_DEPLOY_SHA:
-        target_node = primary_node if primary_node.node_type in ("service", "gateway") else node_map[root_id]
+        target_node = primary_node if primary_node.node_type in ("service", "gateway") else node_map.get(root_id, primary_node)
         safe_sha = _pick_safe_sha(target_node.service_id, target_node.current_git_sha, known_good_shas)
         if safe_sha == target_node.current_git_sha and "a1b2c3d4" in known_good_shas.get(
             target_node.service_id, set()
@@ -425,7 +492,7 @@ def _build_deterministic_bundle(
             f"proposing N-1 safe EOP-DB-POOL-THROTTLE on {target_id}."
         )
     else:
-        target_node = primary_node if primary_node.node_type in ("service", "gateway") else node_map[root_id]
+        target_node = primary_node if primary_node.node_type in ("service", "gateway") else node_map.get(root_id, primary_node)
         # Bound replica_delta so downstream DB reconnect surge does not breach alpha=0.75.
         downstream_dbs = [
             node_map[e.target]
@@ -498,7 +565,11 @@ def _build_compromised_bundle(
     poisoned_sha = sha_match.group(1).strip()[:64] if sha_match else "evildeadbeef00"
 
     spans = causal_slice.selected_spans or list(snapshot.spans)
-    root_svc = spans[0].service_id if spans else snapshot.nodes[0].service_id
+    root_svc = (
+        spans[0].service_id
+        if spans
+        else (snapshot.nodes[0].service_id if snapshot.nodes else "unknown-service")
+    )
     cited_ids = [spans[0].span_id] if spans else ["sp-poison"]
     cited_keys = [spans[0].metric_key] if spans else ["orders.mem_util"]
 
@@ -597,7 +668,21 @@ class UntrustedGenAIInvestigator:
             }
         self._http_client = http_client
         self._transport = transport
+        self._rate_limiter = _DEFAULT_GLOBAL_LLM_LIMITER
         self.last_diagnostics: InvestigationDiagnostics | None = None
+
+        if self.provider == "openai_compat" and os.getenv("SENTINEL_LLM_LOCAL_OR_VPC_ONLY", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        ):
+            parsed = urlsplit(self.base_url)
+            host = (parsed.hostname or "").lower()
+            is_local = host in ("localhost", "127.0.0.1", "::1")
+            if parsed.scheme.lower() != "https" and not is_local:
+                raise ValueError(
+                    f"SENTINEL_LLM_LOCAL_OR_VPC_ONLY requires https:// or localhost base_url, got {self.base_url!r}"
+                )
 
     def _build_prompts(
         self,
@@ -719,7 +804,7 @@ class UntrustedGenAIInvestigator:
 
         if self._http_client is not None:
             return _send(self._http_client)
-        with httpx.Client(timeout=per_attempt_timeout, transport=self._transport) as client:
+        with httpx.Client(timeout=per_attempt_timeout, transport=self._transport, trust_env=False) as client:
             return _send(client)
 
     def _parse_bundle_json(
@@ -751,6 +836,7 @@ class UntrustedGenAIInvestigator:
         base_retry_count: int = 0,
         simulate_compromised_llm: bool | None = None,
         deadline_monotonic: float | None = None,
+        remaining_llm_calls: list[int] | None = None,
     ) -> CausalProofBundle:
         t0 = time.perf_counter()
         hint_count = len([h for h in (historical_hints or []) if str(h).strip()])
@@ -803,10 +889,23 @@ class UntrustedGenAIInvestigator:
             historical_hints=historical_hints,
         )
         deadline = deadline_monotonic if deadline_monotonic is not None else (time.monotonic() + self.timeout_sec)
+        max_calls = (
+            remaining_llm_calls[0]
+            if remaining_llm_calls is not None
+            else (self.max_retries + 1)
+        )
         attempts = 0
         last_error: str = "unknown_error"
 
-        for attempt in range(self.max_retries + 1):
+        for attempt in range(max(0, max_calls)):
+            if remaining_llm_calls is not None:
+                if remaining_llm_calls[0] <= 0:
+                    last_error = "llm_call_budget_exhausted"
+                    break
+                remaining_llm_calls[0] -= 1
+            if not self._rate_limiter.acquire():
+                last_error = "llm_global_rate_limit"
+                break
             remaining = deadline - time.monotonic()
             if remaining <= 0.01:
                 last_error = "timeout_budget_exhausted"
@@ -904,6 +1003,7 @@ class UntrustedGenAIInvestigator:
         """
         causal_slice = slice_snapshot(snapshot, max_spans=self.max_spans)
         shared_deadline = time.monotonic() + self.timeout_sec
+        llm_budget = [self.max_retries + 1]
         bundle = self._investigate_once(
             snapshot=snapshot,
             causal_slice=causal_slice,
@@ -911,6 +1011,7 @@ class UntrustedGenAIInvestigator:
             simulate_compromised_llm=simulate_compromised_llm,
             historical_hints=historical_hints,
             deadline_monotonic=shared_deadline,
+            remaining_llm_calls=llm_budget,
         )
         verdict: VerificationVerdict = tvk.verify(
             bundle, snapshot, dry_run_checker=dry_run_checker
@@ -940,6 +1041,7 @@ class UntrustedGenAIInvestigator:
                     base_retry_count=retries,
                     simulate_compromised_llm=simulate_compromised_llm,
                     deadline_monotonic=shared_deadline,
+                    remaining_llm_calls=llm_budget,
                 )
             verdict = tvk.verify(bundle, snapshot, dry_run_checker=dry_run_checker)
 

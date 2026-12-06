@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import hmac
 import math
 import os
+import struct
 import threading
 import time
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -26,10 +30,16 @@ from sentinel_pcc.contracts import (
 from sentinel_pcc.extensions import ExtensionRegistry, build_default_registry
 from sentinel_pcc.latch import ErlangRecurrenceLatch
 from sentinel_pcc.ledger import PoEMLedger
-from sentinel_pcc.remediation.actuator import strict_secrets_required
+from sentinel_pcc.remediation.actuator import strict_secrets_required, validate_secret
 from sentinel_pcc.taint import SignedInventoryRegistry, TaintValidationError
 from sentinel_pcc.tvk import TrustedVerificationKernel
 
+_STRICT_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; font-src 'self'; connect-src 'self'; "
+    "worker-src 'self'; manifest-src 'self'; "
+    "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+)
 _DEV_HMAC_DEFAULT = "dev-local-change-in-prod-32bytes"
 _DEV_CP_TOKEN_DEFAULT = "dev-control-plane-token"
 _DEV_CORS_ORIGINS = [
@@ -45,6 +55,7 @@ _MUTATING_PATH_PREFIXES = (
     "/api/v1/inventory",
     "/api/v1/demo/",
     "/api/v1/incidents/",
+    "/api/v1/monitor/",
 )
 
 
@@ -89,26 +100,235 @@ def resolve_cors_origins() -> list[str]:
     return list(_DEV_CORS_ORIGINS)
 
 
+def resolve_cors_origin_regex() -> str | None:
+    """Allow dynamic loopback ports for local multi-port dev/PWA testing outside prod."""
+    if os.getenv("SENTINEL_CORS_ORIGINS", "").strip():
+        return None
+    if os.getenv("SENTINEL_ENV", "sandbox").lower() == "prod":
+        return None
+    return r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
+
+
+def resolve_csp_header() -> str:
+    """Build strict Content-Security-Policy with safe local/configured connect-src origins."""
+    connect_sources = ["'self'"]
+    if os.getenv("SENTINEL_ENV", "sandbox").lower() != "prod":
+        connect_sources.extend(["http://127.0.0.1:*", "http://localhost:*"])
+    for extra in (
+        os.getenv("SENTINEL_CSP_CONNECT_ORIGINS", "").split(",")
+        + os.getenv("SENTINEL_CORS_ORIGINS", "").split(",")
+    ):
+        cand = extra.strip()
+        if cand.startswith(("http://", "https://")) and cand not in connect_sources:
+            connect_sources.append(cand)
+    connect_directive = " ".join(connect_sources)
+    return (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        f"img-src 'self' data:; font-src 'self'; connect-src {connect_directive}; "
+        "worker-src 'self'; manifest-src 'self'; "
+        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+    )
+
+
+def _read_secret_source(env_var: str, file_env_var: str) -> str | None:
+    file_path = os.getenv(file_env_var, "").strip()
+    if file_path:
+        p = Path(file_path)
+        if not p.is_file():
+            raise RuntimeError(f"{file_env_var} points to missing file: {file_path}")
+        return p.read_text(encoding="utf-8").strip()
+    return os.getenv(env_var)
+
+
+def _resolve_token_set(
+    env_var: str,
+    file_env_var: str,
+    *,
+    default_value: str | None = None,
+    required: bool = True,
+) -> tuple[str, ...]:
+    raw = _read_secret_source(env_var, file_env_var)
+    if raw is None:
+        if not required:
+            return ()
+        raw = default_value if default_value is not None else ""
+    candidates = [part.strip() for part in raw.split(",") if part.strip()]
+    if not candidates:
+        if not required:
+            # validate_secret will still fail closed only when called for required secrets
+            return ()
+        validated = validate_secret(env_var, "", default_value=default_value)
+        return (validated,) if validated else ()
+    validated_tokens: list[str] = []
+    for tok in candidates:
+        res = validate_secret(env_var, tok, default_value=default_value)
+        if res:
+            validated_tokens.append(res)
+    return tuple(validated_tokens)
+
+
+def resolve_control_plane_tokens() -> tuple[str, ...]:
+    """Resolve active and grace-period operator control-plane tokens (comma-separated or file-backed)."""
+    return _resolve_token_set(
+        "SENTINEL_CONTROL_PLANE_TOKEN",
+        "SENTINEL_CONTROL_PLANE_TOKEN_FILE",
+        default_value=_DEV_CP_TOKEN_DEFAULT,
+        required=True,
+    )
+
+
+def resolve_ingest_tokens() -> tuple[str, ...]:
+    """Resolve optional collector-only telemetry ingestion tokens."""
+    return _resolve_token_set(
+        "SENTINEL_INGEST_TOKEN",
+        "SENTINEL_INGEST_TOKEN_FILE",
+        default_value=None,
+        required=False,
+    )
+
+
+def resolve_approver_tokens() -> tuple[str, ...]:
+    """Resolve optional separate human-approver tokens for HITL sign-off."""
+    return _resolve_token_set(
+        "SENTINEL_APPROVER_TOKEN",
+        "SENTINEL_APPROVER_TOKEN_FILE",
+        default_value=None,
+        required=False,
+    )
+
+
 def resolve_control_plane_token() -> str:
-    """Resolve control plane auth token, failing closed if missing/default in prod or strict mode."""
-    token = os.getenv("SENTINEL_CONTROL_PLANE_TOKEN", _DEV_CP_TOKEN_DEFAULT)
-    if strict_secrets_required() and (not token or token == _DEV_CP_TOKEN_DEFAULT):
-        raise RuntimeError("SENTINEL_CONTROL_PLANE_TOKEN must be set explicitly in strict mode")
-    return token
+    """Resolve primary control plane auth token, failing closed if missing/weak/default in prod or strict mode."""
+    tokens = resolve_control_plane_tokens()
+    return tokens[0] if tokens else ""
+
+
+def _matches_any_token(provided: str | None, candidates: tuple[str, ...]) -> bool:
+    if not provided or not candidates:
+        return False
+    matched = False
+    for expected in candidates:
+        if hmac.compare_digest(provided, expected):
+            matched = True
+    return matched
 
 
 def verify_control_plane_token(provided: str | None) -> bool:
-    """Constant-time check for X-Control-Plane-Token header."""
+    """Constant-time check for X-Control-Plane-Token against active operator/approver tokens."""
     if not provided:
         return False
-    expected = resolve_control_plane_token()
-    return hmac.compare_digest(provided, expected)
+    op_ok = _matches_any_token(provided, resolve_control_plane_tokens())
+    app_ok = _matches_any_token(provided, resolve_approver_tokens())
+    return op_ok or app_ok
+
+
+def resolve_auth_scope(provided: str | None) -> str | None:
+    """Return verified role scope: 'approver', 'operator', 'ingest', or None."""
+    if not provided:
+        return None
+    if _matches_any_token(provided, resolve_approver_tokens()):
+        return "approver"
+    if _matches_any_token(provided, resolve_control_plane_tokens()):
+        return "operator"
+    if _matches_any_token(provided, resolve_ingest_tokens()):
+        return "ingest"
+    return None
+
+
+def verify_totp_code(
+    secret_b32: str,
+    code: str | None,
+    *,
+    now_epoch: float | None = None,
+    window: int = 1,
+    step_sec: int = 30,
+) -> bool:
+    """Verify an RFC 6238 6-digit TOTP code against a Base32 shared secret."""
+    if not secret_b32 or not code:
+        return False
+    cleaned = code.strip().replace(" ", "")
+    if not cleaned.isdigit() or len(cleaned) != 6:
+        return False
+    try:
+        padded = secret_b32.strip().upper().replace(" ", "")
+        padded += "=" * ((8 - len(padded) % 8) % 8)
+        key = base64.b32decode(padded, casefold=True)
+    except Exception:
+        return False
+    ts = time.time() if now_epoch is None else float(now_epoch)
+    counter = int(ts // max(1, step_sec))
+    matched = False
+    for offset in range(-abs(window), abs(window) + 1):
+        msg = struct.pack(">Q", max(0, counter + offset))
+        digest = hmac.new(key, msg, hashlib.sha1).digest()
+        pos = digest[-1] & 0x0F
+        binary = struct.unpack(">I", digest[pos : pos + 4])[0] & 0x7FFFFFFF
+        otp = f"{binary % 1_000_000:06d}"
+        if hmac.compare_digest(cleaned, otp):
+            matched = True
+    return matched
+
+
+def read_auth_enabled() -> bool:
+    """Return True when read endpoints require X-Control-Plane-Token (default True in prod)."""
+    raw = os.getenv("SENTINEL_REQUIRE_AUTH_FOR_READS", "").strip().lower()
+    if raw in ("1", "true", "yes"):
+        return True
+    if raw in ("0", "false", "no"):
+        return False
+    return os.getenv("SENTINEL_ENV", "sandbox").lower() == "prod"
+
+
+def require_control_plane_token_dep(
+    x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+) -> str:
+    """FastAPI dependency enforcing operator/approver scope before body validation."""
+    scope = resolve_auth_scope(x_control_plane_token)
+    if scope == "ingest":
+        raise HTTPException(
+            status_code=403,
+            detail="insufficient_scope: ingest token cannot trigger control-plane mutations",
+        )
+    if scope not in ("operator", "approver"):
+        raise HTTPException(status_code=401, detail="invalid or missing X-Control-Plane-Token")
+    return scope
+
+
+def require_ingest_scope_dep(
+    x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+) -> str:
+    """FastAPI dependency allowing dedicated telemetry collectors as well as operators."""
+    scope = resolve_auth_scope(x_control_plane_token)
+    if scope not in ("ingest", "operator", "approver"):
+        raise HTTPException(status_code=401, detail="invalid or missing X-Control-Plane-Token")
+    return scope
+
+
+def require_approver_token_dep(
+    x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+) -> str:
+    """FastAPI dependency enforcing dedicated approver scope on HITL endpoints when configured."""
+    scope = resolve_auth_scope(x_control_plane_token)
+    if scope == "ingest":
+        raise HTTPException(
+            status_code=403,
+            detail="insufficient_scope: ingest token cannot approve or veto incidents",
+        )
+    if scope is None:
+        raise HTTPException(status_code=401, detail="invalid or missing X-Control-Plane-Token")
+    approver_tokens = resolve_approver_tokens()
+    if approver_tokens and scope != "approver":
+        raise HTTPException(
+            status_code=403,
+            detail="insufficient_scope: SENTINEL_APPROVER_TOKEN required for HITL actions",
+        )
+    return scope
 
 
 def require_read_auth_if_configured(provided: str | None) -> None:
-    """Enforce ``X-Control-Plane-Token`` on reads when ``SENTINEL_REQUIRE_AUTH_FOR_READS`` is enabled."""
-    if os.getenv("SENTINEL_REQUIRE_AUTH_FOR_READS", "").lower() in ("1", "true", "yes"):
-        if not verify_control_plane_token(provided):
+    """Enforce ``X-Control-Plane-Token`` on reads when read auth is enabled."""
+    if read_auth_enabled():
+        if resolve_auth_scope(provided) is None:
             raise HTTPException(status_code=401, detail="invalid or missing X-Control-Plane-Token")
 
 
@@ -137,9 +357,9 @@ def build_kernel_state(
     ledger_path: str | None = None,
 ) -> KernelState:
     """Initialize wired Layer 0 Base Solution dependencies."""
-    secret = hmac_secret or os.getenv("SENTINEL_HMAC_SECRET", _DEV_HMAC_DEFAULT)
-    if strict_secrets_required() and secret == _DEV_HMAC_DEFAULT:
-        raise RuntimeError("SENTINEL_HMAC_SECRET must be set explicitly in strict mode")
+    raw_secret = hmac_secret if hmac_secret is not None else os.getenv("SENTINEL_HMAC_SECRET", _DEV_HMAC_DEFAULT)
+    secret = validate_secret("SENTINEL_HMAC_SECRET", raw_secret, default_value=_DEV_HMAC_DEFAULT)
+    resolve_control_plane_token()
     db_path = ledger_path or os.getenv("SENTINEL_LEDGER_PATH", ":memory:")
     alpha = float(os.getenv("SENTINEL_N1_ALPHA", "0.75"))
     ttl = float(os.getenv("SENTINEL_TELEMETRY_TTL_SEC", "10.0"))
@@ -167,8 +387,9 @@ def build_kernel_state(
     )
 
 
-def create_app(state: KernelState | None = None) -> FastAPI:
+def create_app(state: KernelState | None = None, *, wire: bool = True) -> FastAPI:
     """Construct FastAPI application around frozen Layer 0 contracts."""
+    resolve_control_plane_token()
     ks = state or build_kernel_state()
 
     @asynccontextmanager
@@ -196,14 +417,26 @@ def create_app(state: KernelState | None = None) -> FastAPI:
     app.state.kernel = ks
 
     cors_origins = resolve_cors_origins()
-    if cors_origins:
+    cors_regex = resolve_cors_origin_regex()
+    if cors_origins or cors_regex:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=cors_origins,
+            allow_origin_regex=cors_regex,
             allow_credentials=False,
             allow_methods=["GET", "POST", "OPTIONS"],
-            allow_headers=["Content-Type", "X-Control-Plane-Token", "Idempotency-Key"],
+            allow_headers=["Content-Type", "X-Control-Plane-Token", "Idempotency-Key", "X-MFA-Code"],
         )
+
+    @app.middleware("http")
+    async def security_headers_middleware(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        response.headers.setdefault("Content-Security-Policy", resolve_csp_header())
+        return response
 
     limiter = _SlidingWindowRateLimiter(
         max_requests=int(os.getenv("SENTINEL_RATE_LIMIT_MAX", "30")),
@@ -213,8 +446,10 @@ def create_app(state: KernelState | None = None) -> FastAPI:
     @app.middleware("http")
     async def mutating_rate_limit_middleware(request: Request, call_next):
         if request.method == "POST" and any(request.url.path.startswith(p) for p in _MUTATING_PATH_PREFIXES):
-            client_ip = request.client.host if request.client else "unknown"
-            bucket_key = f"{client_ip}:{request.url.path.rsplit('/', 1)[0]}"
+            trust_proxy = os.getenv("SENTINEL_TRUST_PROXY_HEADERS", "").strip().lower() in ("1", "true", "yes")
+            forwarded_for = request.headers.get("x-forwarded-for", "").split(",")[-1].strip() if trust_proxy else ""
+            client_ip = forwarded_for or (request.client.host if request.client else "unknown")
+            bucket_key = f"{client_ip}:{request.url.path}"
             allowed, retry_after = limiter.allow(bucket_key)
             if not allowed:
                 return JSONResponse(
@@ -225,12 +460,19 @@ def create_app(state: KernelState | None = None) -> FastAPI:
         return await call_next(request)
 
     @app.get("/health")
-    def health() -> dict[str, str]:
+    async def health() -> dict[str, object]:
+        orch = getattr(app.state, "orchestrator", None)
+        shadow_active = (
+            bool(getattr(orch, "shadow_mode", False))
+            if orch is not None
+            else os.getenv("SENTINEL_SHADOW_MODE", "").strip().lower() in ("1", "true", "yes", "on")
+        )
         return {
             "status": "ok",
             "kernel": "sentinel-pcc-tvk",
             "version": "0.1.0",
             "environment": os.getenv("SENTINEL_ENV", "sandbox").lower(),
+            "shadow_mode": shadow_active,
         }
 
     @app.get("/api/v1/inventory", response_model=list[SignedInventoryEntry])
@@ -240,13 +482,14 @@ def create_app(state: KernelState | None = None) -> FastAPI:
         require_read_auth_if_configured(x_control_plane_token)
         return ks.inventory.list_entries()
 
-    @app.post("/api/v1/inventory", response_model=SignedInventoryEntry)
+    @app.post(
+        "/api/v1/inventory",
+        response_model=SignedInventoryEntry,
+        dependencies=[Depends(require_control_plane_token_dep)],
+    )
     def register_inventory(
         req: RegisterInventoryRequest,
-        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
     ) -> SignedInventoryEntry:
-        if not verify_control_plane_token(x_control_plane_token):
-            raise HTTPException(status_code=401, detail="invalid or missing X-Control-Plane-Token")
         if req.asset_type not in ("service", "deployment", "database", "cache", "eop"):
             raise HTTPException(status_code=400, detail="invalid asset_type")
         if req.environment not in ("sandbox", "staging", "prod"):
@@ -270,7 +513,11 @@ def create_app(state: KernelState | None = None) -> FastAPI:
         require_read_auth_if_configured(x_control_plane_token)
         return ks.registry.list_eops()
 
-    @app.post("/api/v1/verify", response_model=VerificationVerdict)
+    @app.post(
+        "/api/v1/verify",
+        response_model=VerificationVerdict,
+        dependencies=[Depends(require_control_plane_token_dep)],
+    )
     def verify_bundle(
         req: VerificationRequest,
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
@@ -291,18 +538,39 @@ def create_app(state: KernelState | None = None) -> FastAPI:
     @app.get("/api/v1/ledger", response_model=list[PoEMLedgerEntry])
     def get_ledger(
         incident_id: str | None = None,
+        limit: int = 200,
+        offset: int = 0,
         x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
     ) -> list[PoEMLedgerEntry]:
         require_read_auth_if_configured(x_control_plane_token)
-        return ks.ledger.list_entries(incident_id=incident_id)
+        return ks.ledger.list_entries(incident_id=incident_id, limit=limit, offset=offset)
 
     @app.get("/api/v1/ledger/verify")
     def verify_ledger_chain(
+        since_seq: int | None = None,
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> dict[str, object]:
+        require_read_auth_if_configured(x_control_plane_token)
+        valid, errors = ks.ledger.verify_chain(since_seq=since_seq)
+        return {"chain_valid": valid, "errors": errors}
+
+    @app.get("/api/v1/ledger/export")
+    def export_ledger_chain(
+        incident_id: str | None = None,
+        limit: int = 500,
         x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
     ) -> dict[str, object]:
         require_read_auth_if_configured(x_control_plane_token)
         valid, errors = ks.ledger.verify_chain()
-        return {"chain_valid": valid, "errors": errors}
+        entries = ks.ledger.list_entries(incident_id=incident_id, limit=limit, offset=0)
+        return {
+            "kernel": "sentinel-pcc-tvk",
+            "environment": os.getenv("SENTINEL_ENV", "sandbox").lower(),
+            "chain_valid": valid,
+            "errors": errors,
+            "entry_count": len(entries),
+            "entries": [entry.model_dump(mode="json") for entry in entries],
+        }
 
     @app.get("/api/v1/eval-summary")
     def get_eval_summary(
@@ -318,9 +586,10 @@ def create_app(state: KernelState | None = None) -> FastAPI:
         require_read_auth_if_configured(x_control_plane_token)
         return ks.registry.summary()
 
-    from sentinel_pcc.wiring import wire_control_plane
+    if wire:
+        from sentinel_pcc.wiring import wire_control_plane
 
-    wire_control_plane(app, ks)
+        wire_control_plane(app, ks)
     return app
 
 

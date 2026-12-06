@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from sentinel_pcc.contracts import FaultDomain, ServiceNode, TelemetrySnapshot, utc_now
+from sentinel_pcc.contracts import FaultDomain, FiniteFloat, ServiceNode, TelemetrySnapshot, utc_now
 
 _DEFAULT_BASELINE_PRIORS: dict[str, dict[str, tuple[float, float]]] = {
     "gateway": {
@@ -66,10 +66,10 @@ class AnomalyAlert(BaseModel):
     alert_key: str
     service_id: str
     metric_key: str
-    metric_value: float
-    threshold: float | None = None
-    zscore: float = 0.0
-    ewma: float | None = None
+    metric_value: FiniteFloat
+    threshold: FiniteFloat | None = None
+    zscore: FiniteFloat = 0.0
+    ewma: FiniteFloat | None = None
     severity: Literal["warning", "critical"] = "critical"
     fault_domain: FaultDomain = FaultDomain.UNKNOWN
     suppressed_count: int = 0
@@ -84,7 +84,7 @@ class AnomalyReport(BaseModel):
     anomalies: list[AnomalyAlert] = Field(default_factory=list)
     dedup_keys: list[str] = Field(default_factory=list)
     suppressed_alert_count: int = 0
-    max_zscore: float = 0.0
+    max_zscore: FiniteFloat = 0.0
     suggested_domain: FaultDomain = FaultDomain.UNKNOWN
     is_healthy: bool = True
 
@@ -98,6 +98,8 @@ class _RollingMetricStats:
     min_std: float
 
     def zscore(self, value: float) -> float:
+        if not math.isfinite(value):
+            return 0.0
         if self.count < 2:
             std = self.min_std
             center = self.ewma
@@ -108,6 +110,8 @@ class _RollingMetricStats:
         return round(abs(value - center) / std, 3)
 
     def update(self, value: float, alpha: float) -> None:
+        if not math.isfinite(value):
+            return
         self.count += 1
         if self.count == 1:
             self.ewma = value
@@ -134,7 +138,9 @@ class AnomalyDetector:
         error_rate_threshold: float = 0.03,
         db_pool_threshold: float = 0.65,
     ) -> None:
-        self.ewma_alpha = ewma_alpha
+        self.ewma_alpha = (
+            min(1.0, max(1e-6, float(ewma_alpha))) if math.isfinite(ewma_alpha) else 0.25
+        )
         self.zscore_threshold = zscore_threshold
         self.mem_threshold = mem_threshold
         self.cpu_threshold = cpu_threshold
@@ -361,7 +367,8 @@ class AnomalyDetector:
             primary_alerts.append(alert)
 
         if not primary_alerts and candidates:
-            primary_alerts = [candidates[0]]
+            best_candidate = min(candidates, key=lambda a: (-a.zscore, a.service_id))
+            primary_alerts = [best_candidate]
             suppressed_downstream = max(0, len(candidates) - 1)
 
         # Deduplicate identical alert keys and count suppressed raw active_alerts.

@@ -19,10 +19,12 @@ _MIME_OVERRIDES: dict[str, str] = {
     ".html": "text/html",
     ".svg": "image/svg+xml",
     ".json": "application/json",
+    ".webmanifest": "application/manifest+json",
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".ico": "image/x-icon",
+    ".icns": "image/icns",
     ".woff2": "font/woff2",
 }
 
@@ -41,6 +43,8 @@ _FILE_EXT_NO_SPA_FALLBACK = frozenset(
         ".woff",
         ".woff2",
         ".json",
+        ".webmanifest",
+        ".icns",
         ".html",
         ".py",
         ".yaml",
@@ -120,11 +124,15 @@ def create_ui_router(dist_dir: str | Path | None = None) -> APIRouter:
             raise HTTPException(status_code=404, detail="Not Found")
 
         if candidate.is_file():
-            headers = (
-                {"Cache-Control": "public, max-age=31536000, immutable"}
-                if first_segment == "assets"
-                else {"Cache-Control": "no-cache"}
-            )
+            if first_segment == "assets":
+                headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+            elif rel_path == "sw.js":
+                headers = {
+                    "Cache-Control": "no-cache",
+                    "Service-Worker-Allowed": "/",
+                }
+            else:
+                headers = {"Cache-Control": "no-cache"}
             return FileResponse(
                 candidate,
                 media_type=_media_type_for(candidate),

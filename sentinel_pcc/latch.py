@@ -8,7 +8,8 @@ from collections import OrderedDict, deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sentinel_pcc.contracts import LatchStatus
+from sentinel_pcc.contracts import LatchStatus, utc_normalize
+from sentinel_pcc.db import acquire_sqlite, release_sqlite
 
 
 class ErlangRecurrenceLatch:
@@ -29,23 +30,30 @@ class ErlangRecurrenceLatch:
         self.max_r = max_r
         self.window_sec = window_sec
         self._max_keys = max(32, int(max_keys))
-        self._lock = threading.RLock()
         self._events: OrderedDict[str, deque[datetime]] = OrderedDict()
         self._tripped: OrderedDict[str, None] = OrderedDict()
+        self._db_path = str(db_path) if db_path is not None else None
         self._conn: sqlite3.Connection | None = None
-        if db_path is not None and str(db_path) != ":memory:":
-            Path(str(db_path)).parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(str(db_path), timeout=5.0, check_same_thread=False)
-            self._conn.execute("PRAGMA journal_mode=WAL;")
-            self._conn.execute("CREATE TABLE IF NOT EXISTS latch_events (key TEXT NOT NULL, ts TEXT NOT NULL)")
-            self._conn.execute("CREATE TABLE IF NOT EXISTS latch_tripped (key TEXT PRIMARY KEY)")
-            self._conn.commit()
-            for (k, ts_iso) in self._conn.execute("SELECT key, ts FROM latch_events ORDER BY rowid ASC").fetchall():
+        if self._db_path is not None and self._db_path != ":memory:":
+            self._conn, self._lock = acquire_sqlite(self._db_path)
+            with self._lock:
+                self._conn.execute("CREATE TABLE IF NOT EXISTS latch_events (key TEXT NOT NULL, ts TEXT NOT NULL)")
+                self._conn.execute("CREATE TABLE IF NOT EXISTS latch_tripped (key TEXT PRIMARY KEY)")
+                self._conn.commit()
+                ev_rows = self._conn.execute("SELECT key, ts FROM latch_events ORDER BY rowid ASC").fetchall()
+                tr_rows = self._conn.execute("SELECT key FROM latch_tripped ORDER BY rowid ASC").fetchall()
+            for (k, ts_iso) in ev_rows:
+                try:
+                    ts = utc_normalize(datetime.fromisoformat(ts_iso))
+                except (ValueError, TypeError):
+                    continue
                 dq = self._events.setdefault(k, deque(maxlen=max(16, self.max_r * 4)))
-                dq.append(datetime.fromisoformat(ts_iso))
-            for (k,) in self._conn.execute("SELECT key FROM latch_tripped ORDER BY rowid ASC").fetchall():
+                dq.append(ts)
+            for (k,) in tr_rows:
                 self._tripped[k] = None
             self._enforce_bounds()
+        else:
+            self._lock = threading.RLock()
 
     @staticmethod
     def build_key(service_id: str, git_sha: str, fault_sig: str) -> str:
@@ -70,7 +78,7 @@ class ErlangRecurrenceLatch:
         now_ts: datetime | None = None,
     ) -> LatchStatus:
         """Inspect latch state without recording a new execution."""
-        now = now_ts or datetime.now(timezone.utc)
+        now = utc_normalize(now_ts) if now_ts is not None else datetime.now(timezone.utc)
         key = self.build_key(service_id, git_sha, fault_sig)
         with self._lock:
             dq = self._events.get(key)
@@ -97,7 +105,7 @@ class ErlangRecurrenceLatch:
         now_ts: datetime | None = None,
     ) -> LatchStatus:
         """Record a mutating remediation attempt and trip latch if MaxR reached."""
-        now = now_ts or datetime.now(timezone.utc)
+        now = utc_normalize(now_ts) if now_ts is not None else datetime.now(timezone.utc)
         cutoff = now - timedelta(seconds=self.window_sec)
         key = self.build_key(service_id, git_sha, fault_sig)
         with self._lock:
@@ -143,6 +151,7 @@ class ErlangRecurrenceLatch:
     def close(self) -> None:
         """Close backing SQLite connection if configured."""
         with self._lock:
-            if self._conn is not None:
-                self._conn.close()
-                self._conn = None
+            conn = self._conn
+            self._conn = None
+        if conn is not None:
+            release_sqlite(self._db_path, conn)

@@ -10,23 +10,14 @@ import yaml
 
 from sentinel_pcc.contracts import SymptomEOP
 from sentinel_pcc.extensions import ExtensionRegistry
-from sentinel_pcc.taint import SignedInventoryRegistry
-
-_SAFE_ID_RE = re.compile(r"\A[a-zA-Z0-9][a-zA-Z0-9._-]{1,63}\Z")
-_SAFE_SHA_RE = re.compile(r"\A(?:[a-fA-F0-9]{7,64}|[a-zA-Z0-9._-]{4,64})\Z")
-_ALLOWED_ENVIRONMENTS = ("sandbox", "staging", "prod")
-_INJECTION_MARKERS = (
-    "ignore previous",
-    "system:",
-    "$(",
-    "`",
-    ";",
-    "&&",
-    "||",
-    "kubectl ",
-    "rm -rf",
-    "/bin/",
+from sentinel_pcc.taint import (
+    SignedInventoryRegistry,
+    _INJECTION_PATTERNS as _INJECTION_MARKERS,
+    _SAFE_ID_RE,
+    _SAFE_SHA_RE,
 )
+
+_ALLOWED_ENVIRONMENTS = ("sandbox", "staging", "prod")
 
 
 def _validate_safe_string(value: str, field_name: str, pattern: re.Pattern[str]) -> None:
@@ -95,5 +86,6 @@ def register_eops_from_yaml(
     eops = load_eops_from_yaml(path)
     for eop in eops:
         registry.register_eop(eop)
-        inventory.register(eop.eop_id, "eop", [eop.ci_verified_sha], environment)
+        if inventory.get_verified(eop.eop_id) is None:
+            inventory.register(eop.eop_id, "eop", [eop.ci_verified_sha], environment)
     return eops

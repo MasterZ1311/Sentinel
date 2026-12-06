@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 # Order matters: JWTs and Bearer tokens run before generic patterns; IPv4 runs before CC.
@@ -63,6 +65,36 @@ _CREDIT_CARD_RE = re.compile(
 )
 
 
+_URL_QUERY_RE = re.compile(r"(https?://[^\s?#]+)\?[^\s#]+")
+_HIGH_ENTROPY_TOKEN_RE = re.compile(r"\b[A-Za-z0-9][A-Za-z0-9_+=/\-]{19,128}\b")
+
+
+def _shannon_entropy(value: str) -> float:
+    if not value:
+        return 0.0
+    counts = Counter(value)
+    length = len(value)
+    return -sum((c / length) * math.log2(c / length) for c in counts.values())
+
+
+def _is_high_entropy_custom_secret(token: str) -> bool:
+    if len(token) < 20 or token.startswith("[REDACTED"):
+        return False
+    # Exempt pure lowercase/uppercase hex SHAs (40/64 hex chars), dotted metrics, and ISO timestamps.
+    if re.fullmatch(r"[0-9a-fA-F]{20,128}", token):
+        return False
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?", token):
+        return False
+    has_lower = any("a" <= ch <= "z" for ch in token)
+    has_upper = any("A" <= ch <= "Z" for ch in token)
+    has_digit = any("0" <= ch <= "9" for ch in token)
+    has_symbol = any(ch in "_+=-/" for ch in token)
+    # Require mixed-case + digit/symbol classes so operational hostnames/span IDs are never touched.
+    if not (has_lower and has_upper and (has_digit or has_symbol)):
+        return False
+    return _shannon_entropy(token) >= 3.8
+
+
 @dataclass(frozen=True)
 class ScrubResult:
     """Deterministic scrubbing outcome retaining count and category metadata."""
@@ -95,6 +127,7 @@ def scrub_text(text: str) -> ScrubResult:
 
     _apply("jwt", _JWT_RE, "[REDACTED_JWT]")
     _apply("bearer_token", _BEARER_RE, "Bearer [REDACTED_TOKEN]")
+    _apply("url_query", _URL_QUERY_RE, r"\1?[REDACTED_QUERY]")
     _apply("secret_kv", _SECRET_KV_RE, "[REDACTED_SECRET]")
     for cat, pattern, repl in _API_KEY_PATTERNS:
         _apply(cat, pattern, repl)
@@ -114,6 +147,17 @@ def scrub_text(text: str) -> ScrubResult:
     current = _IPV6_CANDIDATE_RE.sub(_replace_ipv6, current)
     _apply("ipv4", _IPV4_RE, "[REDACTED_IP]")
     _apply("credit_card", _CREDIT_CARD_RE, "[REDACTED_CC]")
+
+    def _replace_high_entropy(match: re.Match[str]) -> str:
+        nonlocal total
+        token = match.group(0)
+        if not _is_high_entropy_custom_secret(token):
+            return token
+        total += 1
+        categories["high_entropy_secret"] = categories.get("high_entropy_secret", 0) + 1
+        return "[REDACTED_HIGH_ENTROPY]"
+
+    current = _HIGH_ENTROPY_TOKEN_RE.sub(_replace_high_entropy, current)
 
     return ScrubResult(
         scrubbed_text=current,

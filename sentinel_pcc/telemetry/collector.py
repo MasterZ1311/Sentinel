@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +13,6 @@ import httpx
 from fastapi.testclient import TestClient
 from prometheus_client.parser import text_string_to_metric_families
 
-from sandbox.target_app import SandboxStateEngine, create_target_app
 from sentinel_pcc.contracts import (
     ActionType,
     CausalSpan,
@@ -20,6 +20,7 @@ from sentinel_pcc.contracts import (
     ServiceEdge,
     ServiceNode,
     TelemetrySnapshot,
+    utc_normalize,
     utc_now,
 )
 from sentinel_pcc.net_utils import normalize_target_base_url
@@ -61,18 +62,20 @@ def _parse_prometheus_metrics(metrics_text: str) -> dict[str, dict[str, Any]]:
             svc = sample.labels.get("service")
             if not svc:
                 continue
+            val = float(sample.value)
+            if not math.isfinite(val):
+                continue
             bucket = parsed.setdefault(svc, {})
             if "node_type" in sample.labels and "node_type" not in bucket:
                 bucket["node_type"] = sample.labels["node_type"]
-            bucket[field_name] = caster(sample.value)
+            bucket[field_name] = caster(val)
 
     return parsed
 
 
 def _parse_iso_dt(raw: str | datetime) -> datetime:
-    if isinstance(raw, datetime):
-        return raw
-    return datetime.fromisoformat(raw)
+    dt = raw if isinstance(raw, datetime) else datetime.fromisoformat(raw)
+    return utc_normalize(dt)
 
 
 def _merge_alerts_and_logs(alerts: Any, logs: Any) -> list[str]:
@@ -106,7 +109,7 @@ class SandboxTelemetrySource:
         timeout_sec: float = 2.5,
         http_client: httpx.Client | TestClient | None = None,
         app: Any | None = None,
-        engine: SandboxStateEngine | None = None,
+        engine: Any | None = None,
     ) -> None:
         if mode is None:
             if http_client is not None or base_url is not None:
@@ -127,14 +130,19 @@ class SandboxTelemetrySource:
         self.timeout_sec = max(0.2, float(timeout_sec))
         self._owns_client = False
         self._client: httpx.Client | TestClient | None = None
-        self._engine: SandboxStateEngine | None = None
+        self._engine: Any | None = None
+        self._executor: ThreadPoolExecutor | None = None
 
         if self.mode == "memory":
+            from sandbox.target_app import SandboxStateEngine
+
             self._engine = engine or SandboxStateEngine()
         elif self.mode == "testclient":
             if http_client is not None:
                 self._client = http_client
             else:
+                from sandbox.target_app import create_target_app
+
                 target_app = app or create_target_app(engine=engine, sandbox_token=sandbox_token)
                 self._client = TestClient(target_app)
                 self._owns_client = True
@@ -143,8 +151,13 @@ class SandboxTelemetrySource:
                 self._client = http_client
             else:
                 timeout_cfg = httpx.Timeout(self.timeout_sec, connect=min(1.5, self.timeout_sec))
-                self._client = httpx.Client(base_url=self.base_url, timeout=timeout_cfg)
+                self._client = httpx.Client(
+                    base_url=self.base_url,
+                    timeout=timeout_cfg,
+                    trust_env=False,
+                )
                 self._owns_client = True
+                self._executor = ThreadPoolExecutor(max_workers=3)
 
     def _token_headers(self) -> dict[str, str]:
         token = (
@@ -155,7 +168,10 @@ class SandboxTelemetrySource:
         return {"X-Sandbox-Token": token}
 
     def close(self) -> None:
-        """Close owned HTTP/TestClient resources."""
+        """Close owned HTTP/TestClient and thread-pool resources."""
+        if self._executor is not None:
+            self._executor.shutdown(wait=False)
+            self._executor = None
         if self._owns_client and self._client is not None:
             self._client.close()
 
@@ -211,14 +227,13 @@ class SandboxTelemetrySource:
             )
 
         assert self._client is not None
-        if self._owns_client and isinstance(self._client, httpx.Client):
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                f_metrics = pool.submit(self._client.get, "/metrics")
-                f_topo = pool.submit(self._client.get, "/topology")
-                f_spans = pool.submit(self._client.get, "/spans")
-                metrics_resp = f_metrics.result()
-                topo_resp = f_topo.result()
-                spans_resp = f_spans.result()
+        if self._executor is not None and isinstance(self._client, httpx.Client):
+            f_metrics = self._executor.submit(self._client.get, "/metrics")
+            f_topo = self._executor.submit(self._client.get, "/topology")
+            f_spans = self._executor.submit(self._client.get, "/spans")
+            metrics_resp = f_metrics.result()
+            topo_resp = f_topo.result()
+            spans_resp = f_spans.result()
         else:
             metrics_resp = self._client.get("/metrics")
             topo_resp = self._client.get("/topology")
@@ -268,9 +283,12 @@ class SandboxTelemetrySource:
         ]
         spans.sort(key=lambda item: item.timestamp)
 
+        raw_captured_at = topo_data.get("captured_at")
+        captured_at = _parse_iso_dt(raw_captured_at) if raw_captured_at else utc_now()
+
         return TelemetrySnapshot(
             snapshot_id=f"snap-{uuid.uuid4().hex[:12]}",
-            captured_at=utc_now(),
+            captured_at=captured_at,
             nodes=nodes,
             edges=edges,
             spans=spans,

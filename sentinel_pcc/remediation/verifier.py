@@ -190,7 +190,7 @@ def _evaluate_snapshot(
         if ds is None:
             continue
         if ds.node_type in ("database", "cache"):
-            pool_ratio = ds.active_connections / ds.max_connections
+            pool_ratio = ds.active_connections / ds.max_connections if ds.max_connections > 0 else 1.0
             ds_checks[f"{ds.service_id}.pool_ratio"] = round(pool_ratio, 4)
             if pool_ratio > MAX_DOWNSTREAM_POOL_RATIO:
                 reasons.append(
@@ -238,7 +238,7 @@ def verify_recovery_and_guard(
     )
 
     window = (
-        float(os.getenv("SENTINEL_HOLD_WINDOW_SEC", "30.0"))
+        max(0.0, float(os.getenv("SENTINEL_HOLD_WINDOW_SEC", "30.0")))
         if hold_window_sec is None
         else max(0.0, float(hold_window_sec))
     )
@@ -259,23 +259,27 @@ def verify_recovery_and_guard(
     last_metrics: dict[str, float] = {}
     last_ds_checks: dict[str, float] = {}
 
-    while True:
-        snap = _fetch_snapshot(telemetry_source)
-        poll_count += 1
-        last_ok, last_reasons, last_metrics, last_ds_checks = _evaluate_snapshot(
-            intent, snap, baseline_snapshot=baseline_snapshot
-        )
-        if last_ok:
-            saw_healthy = True
-        elif saw_healthy and not regressed_after_healthy:
-            regressed_after_healthy = True
-            regression_reasons = list(last_reasons)
+    try:
+        while True:
+            snap = _fetch_snapshot(telemetry_source)
+            poll_count += 1
+            last_ok, last_reasons, last_metrics, last_ds_checks = _evaluate_snapshot(
+                intent, snap, baseline_snapshot=baseline_snapshot
+            )
+            if last_ok:
+                saw_healthy = True
+            elif saw_healthy and not regressed_after_healthy:
+                regressed_after_healthy = True
+                regression_reasons = list(last_reasons)
 
-        elapsed = time.monotonic() - t_start
-        if elapsed >= window:
-            break
-        remaining = window - elapsed
-        time.sleep(min(interval, remaining))
+            elapsed = time.monotonic() - t_start
+            if elapsed >= window:
+                break
+            remaining = window - elapsed
+            time.sleep(min(interval, remaining))
+    except Exception as exc:
+        last_ok = False
+        last_reasons = [f"telemetry_scrape_error:{type(exc).__name__}:{exc}"]
 
     passed = last_ok and not regressed_after_healthy
     active_ledger = ledger or actuator.ledger
