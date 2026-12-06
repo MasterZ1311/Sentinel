@@ -1,23 +1,85 @@
 import type {
   ControlPlaneState,
   DemoScenarioId,
+  DeveloperDiagnosticsState,
   EvalSummary,
   ExtensionsSummary,
+  ForensicEvidencePack,
   HealthResponse,
   IncidentRecord,
   LedgerVerifyResult,
   MonitorScanResult,
   MonitorStatus,
   PoEMLedgerEntry,
+  ResilienceStatus,
+  SignedInventoryEntry,
+  SimulateRequest,
+  SimulationResult,
+  SLOStatusSummary,
   SymptomEOP,
   TelemetrySnapshot,
   TelemetrySnapshotPayload,
 } from "./types";
 
 const TOKEN_STORAGE_KEY = "sentinel_cp_token";
+const BASE_URL_STORAGE_KEY = "sentinel_cp_base_url";
 
 function getSessionStorage(): Storage | undefined {
   return (globalThis as { sessionStorage?: Storage }).sessionStorage;
+}
+
+function getLocalStorage(): Storage | undefined {
+  return (globalThis as { localStorage?: Storage }).localStorage;
+}
+
+export function normalizeControlPlaneBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return "";
+    }
+    return parsed.origin;
+  } catch {
+    return "";
+  }
+}
+
+export function loadControlPlaneBaseUrl(): string {
+  try {
+    const desktopUrl = (globalThis as { window?: { sentinelDesktop?: { serverUrl?: string } } })
+      .window?.sentinelDesktop?.serverUrl;
+    const stored = getLocalStorage()?.getItem(BASE_URL_STORAGE_KEY) || "";
+    return normalizeControlPlaneBaseUrl(stored || desktopUrl || "");
+  } catch {
+    return "";
+  }
+}
+
+export function saveControlPlaneBaseUrl(url: string): string {
+  const normalized = normalizeControlPlaneBaseUrl(url);
+  try {
+    const storage = getLocalStorage();
+    if (storage) {
+      if (normalized) {
+        storage.setItem(BASE_URL_STORAGE_KEY, normalized);
+      } else {
+        storage.removeItem(BASE_URL_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage unavailability
+  }
+  return normalized;
+}
+
+function resolveApiUrl(path: string, baseUrlOverride?: string): string {
+  const base =
+    baseUrlOverride !== undefined
+      ? normalizeControlPlaneBaseUrl(baseUrlOverride)
+      : loadControlPlaneBaseUrl();
+  return base ? `${base}${path}` : path;
 }
 
 export function loadControlPlaneToken(): string {
@@ -67,8 +129,21 @@ async function fetchJson<T>(
     if (!response.ok) {
       let detail = `HTTP ${response.status}`;
       try {
-        const body = (await response.json()) as { detail?: string; message?: string };
-        const raw = body.detail || body.message;
+        const body = (await response.json()) as {
+          detail?: string | Array<{ msg?: string; loc?: unknown[] }>;
+          message?: string;
+        };
+        let raw: string | undefined;
+        if (Array.isArray(body.detail)) {
+          raw = body.detail
+            .map((item) => item?.msg || JSON.stringify(item))
+            .filter(Boolean)
+            .join("; ");
+        } else if (typeof body.detail === "string") {
+          raw = body.detail;
+        } else if (typeof body.message === "string") {
+          raw = body.message;
+        }
         if (raw) {
           detail =
             response.status === 401 || response.status === 403 || response.status === 429
@@ -86,48 +161,46 @@ async function fetchJson<T>(
   }
 }
 
+const EMPTY_EXTENSIONS: ExtensionsSummary = {
+  eops: [],
+  telemetry_sources: [],
+  investigators: [],
+  actuators: [],
+  eval_hook_count: [],
+};
+
 export async function fetchControlPlaneState(
   controlPlaneToken?: string
 ): Promise<ControlPlaneState> {
   const authHeaders = buildAuthHeaders(controlPlaneToken);
-  const [
-    health,
-    telemetry,
-    incidents,
-    evalSummary,
-    ledger,
-    ledgerVerify,
-    eops,
-    extensions,
-    monitorStatus,
-  ] = await Promise.all([
-    fetchJson<HealthResponse>("/health", {}, 5000),
-    fetchJson<TelemetrySnapshotPayload>(
-      "/api/v1/telemetry/snapshot",
-      { headers: authHeaders },
-      6000
-    ),
-    fetchJson<IncidentRecord[]>("/api/v1/incidents", { headers: authHeaders }, 6000),
-    fetchJson<EvalSummary>("/api/v1/eval-summary", { headers: authHeaders }, 5000),
-    fetchJson<PoEMLedgerEntry[]>("/api/v1/ledger", { headers: authHeaders }, 6000),
-    fetchJson<LedgerVerifyResult>("/api/v1/ledger/verify", { headers: authHeaders }, 5000),
-    fetchJson<SymptomEOP[]>("/api/v1/eops", { headers: authHeaders }, 5000),
-    fetchJson<ExtensionsSummary>("/api/v1/extensions", { headers: authHeaders }, 5000),
-    fetchJson<MonitorStatus>("/api/v1/monitor/status", { headers: authHeaders }, 5000).catch(
-      () => undefined
+  const [health, statePayload, extensions] = await Promise.all([
+    fetchJson<HealthResponse>(resolveApiUrl("/health"), {}, 5000),
+    fetchJson<{
+      snapshot: TelemetrySnapshotPayload;
+      incidents: IncidentRecord[];
+      eval_summary: EvalSummary;
+      ledger: PoEMLedgerEntry[];
+      ledger_verify: LedgerVerifyResult;
+      eops: SymptomEOP[];
+      monitor_status?: MonitorStatus;
+      shadow_mode?: boolean;
+    }>(resolveApiUrl("/api/v1/state"), { headers: authHeaders }, 6000),
+    fetchJson<ExtensionsSummary>(resolveApiUrl("/api/v1/extensions"), { headers: authHeaders }, 5000).catch(
+      () => EMPTY_EXTENSIONS
     ),
   ]);
 
   return {
     health,
-    telemetry,
-    incidents,
-    evalSummary,
-    ledger,
-    ledgerVerify,
-    eops,
+    telemetry: statePayload.snapshot,
+    incidents: statePayload.incidents,
+    evalSummary: statePayload.eval_summary,
+    ledger: statePayload.ledger,
+    ledgerVerify: statePayload.ledger_verify,
+    eops: statePayload.eops,
     extensions,
-    monitorStatus,
+    monitorStatus: statePayload.monitor_status,
+    shadowMode: Boolean(statePayload.shadow_mode ?? health.shadow_mode),
   };
 }
 
@@ -137,7 +210,7 @@ export async function triggerDemoScenario(
   controlPlaneToken?: string
 ): Promise<IncidentRecord> {
   return fetchJson<IncidentRecord>(
-    "/api/v1/demo/trigger",
+    resolveApiUrl("/api/v1/demo/trigger"),
     {
       method: "POST",
       headers: buildAuthHeaders(controlPlaneToken),
@@ -154,7 +227,7 @@ export async function resetDemoSandbox(
   snapshot: TelemetrySnapshot;
 }> {
   return fetchJson<{ status: string; snapshot: TelemetrySnapshot }>(
-    "/api/v1/demo/reset",
+    resolveApiUrl("/api/v1/demo/reset"),
     { method: "POST", headers: buildAuthHeaders(controlPlaneToken) },
     10000
   );
@@ -165,7 +238,7 @@ export async function triggerMonitorScan(
   controlPlaneToken?: string
 ): Promise<MonitorScanResult> {
   return fetchJson<MonitorScanResult>(
-    "/api/v1/monitor/scan",
+    resolveApiUrl("/api/v1/monitor/scan"),
     {
       method: "POST",
       headers: buildAuthHeaders(controlPlaneToken),
@@ -182,7 +255,7 @@ export async function approveHitlIncident(
   fastHold = true
 ): Promise<IncidentRecord> {
   return fetchJson<IncidentRecord>(
-    `/api/v1/incidents/${encodeURIComponent(verdictId)}/approve`,
+    resolveApiUrl(`/api/v1/incidents/${encodeURIComponent(verdictId)}/approve`),
     {
       method: "POST",
       headers: buildAuthHeaders(controlPlaneToken),
@@ -199,12 +272,76 @@ export async function rejectHitlIncident(
   controlPlaneToken?: string
 ): Promise<IncidentRecord> {
   return fetchJson<IncidentRecord>(
-    `/api/v1/incidents/${encodeURIComponent(verdictId)}/reject`,
+    resolveApiUrl(`/api/v1/incidents/${encodeURIComponent(verdictId)}/reject`),
     {
       method: "POST",
       headers: buildAuthHeaders(controlPlaneToken),
       body: JSON.stringify({ operator, reason }),
     },
     10000
+  );
+}
+
+export async function simulateRemediation(
+  req: SimulateRequest,
+  controlPlaneToken?: string
+): Promise<SimulationResult> {
+  return fetchJson<SimulationResult>(
+    resolveApiUrl("/api/v1/simulate"),
+    {
+      method: "POST",
+      headers: buildAuthHeaders(controlPlaneToken),
+      body: JSON.stringify(req),
+    },
+    10000
+  );
+}
+
+export async function fetchIncidentEvidencePack(
+  incidentId: string,
+  controlPlaneToken?: string
+): Promise<ForensicEvidencePack> {
+  return fetchJson<ForensicEvidencePack>(
+    resolveApiUrl(`/api/v1/incidents/${encodeURIComponent(incidentId)}/evidence-pack`),
+    { headers: buildAuthHeaders(controlPlaneToken) },
+    10000
+  );
+}
+
+export async function exportAuditChain(
+  controlPlaneToken?: string
+): Promise<Record<string, unknown>> {
+  return fetchJson<Record<string, unknown>>(
+    resolveApiUrl("/api/v1/ledger/export"),
+    { headers: buildAuthHeaders(controlPlaneToken) },
+    10000
+  );
+}
+
+export async function fetchDeveloperDiagnostics(
+  controlPlaneToken?: string
+): Promise<DeveloperDiagnosticsState> {
+  const authHeaders = buildAuthHeaders(controlPlaneToken);
+  const [sloStatus, resilienceStatus, inventory] = await Promise.all([
+    fetchJson<SLOStatusSummary>(resolveApiUrl("/api/v1/slos/status"), { headers: authHeaders }, 5000).catch(
+      () => null
+    ),
+    fetchJson<ResilienceStatus>(resolveApiUrl("/api/v1/resilience/status"), { headers: authHeaders }, 5000).catch(
+      () => null
+    ),
+    fetchJson<SignedInventoryEntry[]>(resolveApiUrl("/api/v1/inventory"), { headers: authHeaders }, 5000).catch(
+      () => []
+    ),
+  ]);
+  return { sloStatus, resilienceStatus, inventory };
+}
+
+export async function resetResilienceBreakers(
+  controlPlaneToken?: string
+): Promise<ResilienceStatus> {
+  return fetchJson<ResilienceStatus>(
+    resolveApiUrl("/api/v1/resilience/reset"),
+    { method: "POST", headers: buildAuthHeaders(controlPlaneToken) },
+    5000
   );
 }

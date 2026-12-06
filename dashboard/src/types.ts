@@ -36,6 +36,7 @@ export interface HealthResponse {
   kernel: string;
   version: string;
   environment?: string;
+  shadow_mode?: boolean;
 }
 
 export interface ServiceNode {
@@ -216,6 +217,7 @@ export interface MonitorStatus {
   last_scan_healthy: boolean;
   last_auto_incident_id?: string | null;
   active_cooldowns: Record<string, number>;
+  shadow_mode?: boolean;
   llm_provider: string;
   llm_model: string;
   last_investigator_diagnostics?: InvestigatorDiagnostics | null;
@@ -291,6 +293,7 @@ export interface ControlPlaneState {
   eops: SymptomEOP[];
   extensions: ExtensionsSummary;
   monitorStatus?: MonitorStatus;
+  shadowMode?: boolean;
 }
 
 export interface MonitorScanResult {
@@ -299,4 +302,136 @@ export interface MonitorScanResult {
   anomalies: number;
   dedup_keys: string[];
   incident?: IncidentRecord;
+}
+
+export interface SimulateRequest {
+  target_id: string;
+  action_type: ActionType;
+  fault_domain: FaultDomain;
+  eop_id?: string | null;
+  target_git_sha?: string | null;
+  replica_delta: number;
+  shed_pct: number;
+  estimated_load_shift_pct?: number | null;
+  summary: string;
+  synthetic_anomaly?: boolean;
+  refresh_timestamp?: boolean;
+}
+
+export interface SimulationGateCheck {
+  gate: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface SimulationResult {
+  mutated_state: boolean;
+  would_execute: boolean;
+  requires_hitl: boolean;
+  shadow_mode?: boolean;
+  verdict: VerificationVerdict;
+  gate_checks: SimulationGateCheck[];
+}
+
+export interface ForensicEvidencePack {
+  schema_version: string;
+  exported_at: string;
+  incident_id: string;
+  shadow_mode?: boolean;
+  scenario?: string;
+  execution_status: string;
+  verdict: VerificationVerdict;
+  bundle: CausalProofBundle;
+  hold_verification?: HoldVerification | null;
+  snapshot_redacted?: TelemetrySnapshot | null;
+  ledger_integrity: {
+    chain_valid: boolean;
+    errors: string[];
+    incident_entry_count: number;
+  };
+  ledger_entries: PoEMLedgerEntry[];
+  dora_report?: Record<string, unknown> | null;
+  postmortem_markdown?: string | null;
+}
+
+export interface SLOBudgetStatus {
+  service_id: string;
+  target_availability: number;
+  window_days: number;
+  total_budget_minutes: number;
+  remaining_budget_pct: number;
+  burn_rate_1h: number;
+  burn_rate_6h: number;
+  p99_latency_ms: number;
+  latency_slo_breached: boolean;
+  fast_burn_alert: boolean;
+  slow_burn_alert: boolean;
+  budget_exhausted: boolean;
+  freeze_autonomous_changes: boolean;
+  samples: number;
+  reason: string;
+}
+
+export interface SLOStatusSummary {
+  services: SLOBudgetStatus[];
+  service_count?: number;
+  fast_burn_alerts?: number;
+  frozen_services?: string[];
+  any_fast_burn?: boolean;
+  any_slow_burn?: boolean;
+  any_freeze?: boolean;
+}
+
+export interface CircuitBreakerStatus {
+  name: string;
+  state: "closed" | "open" | "half_open";
+  consecutive_failures: number;
+  failure_threshold: number;
+  recovery_timeout_sec: number;
+  total_successes: number;
+  total_failures: number;
+  total_short_circuits: number;
+}
+
+export interface BulkheadStatus {
+  limit: number;
+  active: number;
+  rejected: number;
+}
+
+export interface ResilienceStatus {
+  circuit_breakers: CircuitBreakerStatus[];
+  bulkheads: Record<string, BulkheadStatus>;
+}
+
+export interface SignedInventoryEntry {
+  asset_id: string;
+  asset_type: string;
+  allowed_git_shas: string[];
+  environment: string;
+  signature?: string;
+  signature_hmac?: string;
+}
+
+export interface DeveloperDiagnosticsState {
+  sloStatus: SLOStatusSummary | null;
+  resilienceStatus: ResilienceStatus | null;
+  inventory: SignedInventoryEntry[];
+}
+
+export interface SentinelDesktopBridge {
+  isDesktop: true;
+  platform: string;
+  version: string;
+  serverUrl: string;
+  setServerUrl?: (url: string) => Promise<void>;
+  openExternal?: (url: string) => Promise<void>;
+  onCommandPalette?: (cb: () => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    sentinelDesktop?: SentinelDesktopBridge;
+  }
 }

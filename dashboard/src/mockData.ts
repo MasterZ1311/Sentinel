@@ -1,14 +1,20 @@
 import type {
   ControlPlaneState,
   DemoScenarioId,
+  DeveloperDiagnosticsState,
   EvalSummary,
+  ForensicEvidencePack,
   IncidentRecord,
   MonitorScanResult,
   PoEMLedgerEntry,
   ServiceNode,
+  SimulateRequest,
+  SimulationGateCheck,
+  SimulationResult,
   SymptomEOP,
   TelemetrySnapshot,
   TelemetrySnapshotPayload,
+  VerdictStatus,
 } from "./types";
 
 const GENESIS_HMAC = "0".repeat(64);
@@ -1518,6 +1524,333 @@ class MockControlPlane {
     state.evalSummary = recomputeEvalSummary(state.incidents);
     state.ledgerVerify = { chain_valid: true, errors: [] };
     return incident;
+  }
+
+  simulateRemediation(req: SimulateRequest): SimulationResult {
+    const snap = this.state.telemetry.snapshot;
+    const node = snap.nodes.find((n) => n.service_id === req.target_id);
+    const eopId =
+      req.eop_id ||
+      this.state.eops.find((e) => e.fault_domain === req.fault_domain)?.eop_id ||
+      "EOP-OOM-CLAMP";
+    const eop = this.state.eops.find((e) => e.eop_id === eopId) ?? null;
+
+    const allowedShas = new Set(["a1b2c3d4", "b2c3d4e5", "pg16-stable", "redis7-stable", "main"]);
+    const targetSha = req.target_git_sha ?? node?.current_git_sha ?? "unknown";
+    const injectionHit =
+      /(ignore previous instructions|system:|override|<script|;\s*rm\b|curl\b|https?:\/\/)/i.test(
+        req.summary || ""
+      );
+    const taintReasons: string[] = [];
+    if (injectionHit) {
+      taintReasons.push("taint_violation:summary_injection");
+    }
+    if (!node) {
+      taintReasons.push(`unknown_target_id:${req.target_id}`);
+    }
+    if (req.action_type === "rollback_sha" && !allowedShas.has(targetSha)) {
+      taintReasons.push(`unverified_git_sha:${targetSha}`);
+    }
+    const taintOk = taintReasons.length === 0;
+
+    // Power-Grid N-1 capacity math matching sentinel_pcc/n1_solver.py
+    const alpha = 0.75;
+    let minHeadroom = -1.0;
+    let dbPoolRatio = 0.35;
+    let bottleneck: string | null = req.target_id;
+    let n1Reason = "n1_contingency_safe";
+    let n1Ok = false;
+
+    if (!node) {
+      n1Reason = `unknown_target_in_snapshot:${req.target_id}`;
+    } else {
+      const effectiveReplicas = Math.max(0, node.healthy_replicas);
+      const surviving =
+        req.action_type === "restart_service"
+          ? Math.max(0, effectiveReplicas - 1)
+          : req.action_type === "scale_replicas"
+          ? Math.max(0, effectiveReplicas + req.replica_delta)
+          : effectiveReplicas;
+      const effectiveShed =
+        req.action_type === "shed_noncritical" || req.action_type === "throttle_pool"
+          ? req.shed_pct
+          : 0.0;
+      const effectiveLoad = Math.max(0.05, node.cpu_util * node.replicas * (1.0 - effectiveShed));
+      minHeadroom =
+        surviving === 0
+          ? -1.0
+          : Math.round((1.0 - effectiveLoad / (surviving * alpha)) * 10000) / 10000;
+
+      const downstream = snap.nodes.filter(
+        (n) => n.node_type === "database" || n.node_type === "cache"
+      );
+      let maxPool = 0.0;
+      let poolBottleneck: string | null = null;
+      for (const dn of downstream) {
+        const baseRatio = dn.active_connections / Math.max(1, dn.max_connections);
+        const shiftFactor =
+          req.action_type === "restart_service" || req.action_type === "rollback_sha"
+            ? 1.0 + Math.max(0.15, req.estimated_load_shift_pct ?? 0.2)
+            : req.action_type === "throttle_pool" || req.action_type === "shed_noncritical"
+            ? Math.max(0.3, 1.0 - req.shed_pct)
+            : 1.0;
+        const proj = Math.round(baseRatio * shiftFactor * 10000) / 10000;
+        if (proj > maxPool) {
+          maxPool = proj;
+          poolBottleneck = dn.service_id;
+        }
+      }
+      dbPoolRatio = maxPool;
+
+      if (surviving === 0 || minHeadroom < 0.0) {
+        n1Reason = `n1_insufficient_headroom:${req.target_id}_surviving_${surviving}`;
+      } else if (maxPool > 0.85) {
+        bottleneck = poolBottleneck;
+        n1Reason = `downstream_db_pool_saturation:${poolBottleneck}_projected_${maxPool.toFixed(2)}`;
+      } else {
+        bottleneck = null;
+        n1Ok = true;
+      }
+    }
+
+    const eopReasons: string[] = [];
+    if (!eop) {
+      eopReasons.push(`eop_not_found:${eopId}`);
+    } else {
+      if (!eop.allowed_actions.includes(req.action_type)) {
+        eopReasons.push(`eop_action_forbidden:${req.action_type}_for_${eop.eop_id}`);
+      }
+      if (eop.fault_domain !== req.fault_domain) {
+        eopReasons.push(`eop_domain_mismatch:${req.fault_domain}_for_${eop.eop_id}`);
+      }
+      const estShift = req.estimated_load_shift_pct ?? 0.2;
+      if (req.shed_pct > eop.max_blast_radius_pct || estShift > eop.max_blast_radius_pct) {
+        eopReasons.push(`eop_blast_radius_exceeded:${eop.eop_id}`);
+      }
+    }
+    const eopOk = eop !== null && eopReasons.length === 0;
+    const latched = req.target_id === "orders-service" && this.oomLatchCount >= 3 && req.fault_domain === "oom_leak";
+
+    let status: VerdictStatus = "approved_auto";
+    let approved = true;
+    let requiresHitl = false;
+    if (!taintOk) {
+      status = "rejected_taint";
+      approved = false;
+      requiresHitl = false;
+    } else if (latched) {
+      status = "rejected_latched";
+      approved = false;
+      requiresHitl = true;
+    } else if (!n1Ok) {
+      status = "rejected_n1";
+      approved = false;
+      requiresHitl = false;
+    } else if (!eopOk) {
+      status = "rejected_dry_run";
+      approved = false;
+      requiresHitl = true;
+    } else if (eop?.requires_hitl) {
+      status = "awaiting_hitl";
+      approved = false;
+      requiresHitl = true;
+    }
+
+    const overallEval = Math.round((0.3 + 0.2 + 0.25 * (taintOk ? 1 : 0) + 0.25 * (n1Ok ? 1 : 0)) * 1000) / 1000;
+    const gateChecks: SimulationGateCheck[] = [
+      {
+        gate: "taint_inventory",
+        label: "Taint & Signed Inventory",
+        passed: taintOk,
+        detail: taintOk ? "Verified SHA & zero injection markers" : taintReasons.join(", "),
+      },
+      {
+        gate: "causal_grounding",
+        label: "Causal Path & Citations",
+        passed: Boolean(node),
+        detail: node ? `Grounded topology evidence on ${req.target_id}` : `Unknown service ${req.target_id}`,
+      },
+      {
+        gate: "n1_contingency",
+        label: "Power-Grid N-1 & DB Pool",
+        passed: n1Ok,
+        detail: n1Reason,
+      },
+      {
+        gate: "eop_policy",
+        label: "Symptom EOP & Blast Radius",
+        passed: eopOk,
+        detail: eopOk
+          ? `${eop!.eop_id} permits ${req.action_type}${eop!.requires_hitl ? " (requires HITL)" : ""}`
+          : eopReasons.join(", "),
+      },
+      {
+        gate: "dry_run_latch",
+        label: "Dry-Run & Erlang Latch",
+        passed: !latched,
+        detail: `latch=${req.target_id === "orders-service" ? this.oomLatchCount : 0}/3 in 300s`,
+      },
+    ];
+
+    const reasons = [...taintReasons, ...(n1Ok ? [] : [n1Reason]), ...eopReasons];
+    return {
+      mutated_state: false,
+      would_execute: approved,
+      requires_hitl: requiresHitl,
+      shadow_mode: false,
+      verdict: {
+        verdict_id: `sim-preview-${Math.random().toString(16).slice(2, 10)}`,
+        incident_id: "inc-whatif-preview",
+        status,
+        approved_to_execute: approved,
+        requires_hitl: requiresHitl,
+        eval_scorecard: {
+          causal_path_valid: Boolean(node),
+          citation_grounding_score: node ? 1.0 : 0.0,
+          taint_integrity_pass: taintOk,
+          n1_safety_pass: n1Ok,
+          overall_eval_score: overallEval,
+        },
+        n1_result: {
+          passed: n1Ok,
+          stale_telemetry: false,
+          telemetry_age_sec: 0.35,
+          alpha_derating: alpha,
+          min_post_action_headroom: minHeadroom,
+          projected_db_pool_ratio: dbPoolRatio,
+          bottleneck_service: bottleneck,
+          reason: n1Reason,
+        },
+        latch_status: {
+          tripped: latched,
+          key: `${req.target_id}:${targetSha}:${req.fault_domain}`,
+          occurrences_in_window: req.target_id === "orders-service" ? this.oomLatchCount : 0,
+          max_r: 3,
+          window_sec: 300,
+          escalate_defect_pr: latched,
+        },
+        reasons: reasons.length ? reasons : ["all_5_tvk_proof_gates_passed"],
+        proof_card_3line: [
+          `Diff/Action: ${req.action_type} on ${req.target_id} via ${eopId} (SHA=${targetSha})`,
+          `Causal Span: ${req.target_id} | Grounding=1.00 | Eval=${overallEval.toFixed(2)}`,
+          `N-1 & Safety: headroom=${minHeadroom.toFixed(2)}, db_pool=${dbPoolRatio.toFixed(2)}, non-mutating simulation`,
+        ],
+        ledger_entry_hmac: "simulation-non-mutating",
+        verified_latency_ms: 1.24,
+      },
+      gate_checks: gateChecks,
+    };
+  }
+
+  getEvidencePack(incidentId: string): ForensicEvidencePack | null {
+    const inc = this.state.incidents.find((i) => i.incident_id === incidentId);
+    if (!inc) return null;
+    const entries = this.state.ledger.filter((e) => e.incident_id === incidentId);
+    return {
+      schema_version: "sentinel-evidence-pack-v1",
+      exported_at: new Date().toISOString(),
+      incident_id: inc.incident_id,
+      shadow_mode: false,
+      scenario: inc.scenario,
+      execution_status: inc.execution_status,
+      verdict: inc.verdict,
+      bundle: inc.bundle,
+      hold_verification: inc.hold_verification ?? null,
+      snapshot_redacted: inc.snapshot ?? null,
+      ledger_integrity: {
+        chain_valid: this.state.ledgerVerify.chain_valid,
+        errors: [...this.state.ledgerVerify.errors],
+        incident_entry_count: entries.length,
+      },
+      ledger_entries: entries,
+      dora_report: inc.dora_report ?? null,
+      postmortem_markdown: inc.postmortem_markdown ?? null,
+    };
+  }
+
+  getDiagnosticsPreview(): DeveloperDiagnosticsState {
+    const nodes = this.state.telemetry.snapshot.nodes;
+    const services = nodes.map((n) => {
+      const burn1h = Math.round((n.error_rate / 0.001) * 100) / 100;
+      const burn6h = Math.round(burn1h * 0.65 * 100) / 100;
+      const fastBurn = burn1h >= 14.4;
+      const slowBurn = burn6h >= 6.0;
+      const latBreach = n.p99_latency_ms > 250;
+      return {
+        service_id: n.service_id,
+        target_availability: 0.999,
+        window_days: 30,
+        total_budget_minutes: 43.2,
+        remaining_budget_pct: Math.max(0, Math.round((100 - burn1h * 2.5) * 10) / 10),
+        burn_rate_1h: burn1h,
+        burn_rate_6h: burn6h,
+        p99_latency_ms: n.p99_latency_ms,
+        latency_slo_breached: latBreach,
+        fast_burn_alert: fastBurn,
+        slow_burn_alert: slowBurn,
+        budget_exhausted: false,
+        freeze_autonomous_changes: false,
+        samples: Math.max(1, this.state.monitorStatus?.scans_completed ?? 1),
+        reason: fastBurn
+          ? "fast_burn_alert"
+          : slowBurn
+          ? "slow_burn_alert"
+          : latBreach
+          ? "latency_slo_breached"
+          : "slo_healthy",
+      };
+    });
+
+    return {
+      sloStatus: {
+        services,
+        service_count: services.length,
+        fast_burn_alerts: services.filter((s) => s.fast_burn_alert).length,
+        frozen_services: services
+          .filter((s) => s.freeze_autonomous_changes)
+          .map((s) => s.service_id),
+        any_fast_burn: services.some((s) => s.fast_burn_alert),
+        any_slow_burn: services.some((s) => s.slow_burn_alert),
+        any_freeze: services.some((s) => s.freeze_autonomous_changes),
+      },
+      resilienceStatus: {
+        circuit_breakers: [
+          {
+            name: "sandbox:target-cluster",
+            state: "closed",
+            consecutive_failures: 0,
+            failure_threshold: 3,
+            recovery_timeout_sec: 30,
+            total_successes: Math.max(1, this.state.ledger.length),
+            total_failures: 0,
+            total_short_circuits: 0,
+          },
+          {
+            name: "genai:investigator",
+            state: "closed",
+            consecutive_failures: 0,
+            failure_threshold: 3,
+            recovery_timeout_sec: 30,
+            total_successes: Math.max(1, this.state.incidents.length),
+            total_failures: 0,
+            total_short_circuits: 0,
+          },
+        ],
+        bulkheads: {
+          "target:orders-service": { limit: 8, active: 0, rejected: 0 },
+          "target:orders-db": { limit: 4, active: 0, rejected: 0 },
+        },
+      },
+      inventory: nodes.map((n) => ({
+        asset_id: n.service_id,
+        asset_type: n.node_type === "database" ? "database" : n.node_type === "cache" ? "cache" : "service",
+        allowed_git_shas: n.current_git_sha.startsWith("bad")
+          ? ["a1b2c3d4"]
+          : [n.current_git_sha],
+        environment: "preview",
+        signature: pseudoHex(`inv:${n.service_id}:${n.current_git_sha}`),
+      })),
+    };
   }
 }
 

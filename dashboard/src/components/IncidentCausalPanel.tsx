@@ -1,8 +1,11 @@
+import { useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   FileSearch,
   GitMerge,
@@ -16,7 +19,7 @@ import type {
   IncidentRecord,
   TelemetrySnapshot,
 } from "../types";
-import { containsTaintMarker, formatUtcTime, getVerdictMeta } from "../utils";
+import { containsTaintMarker, formatUtcTime, getVerdictMeta, safeFixed } from "../utils";
 
 interface IncidentCausalPanelProps {
   incidents: IncidentRecord[];
@@ -51,6 +54,7 @@ export function IncidentCausalPanel({
   cachedSpansByIncident,
   isProdMode = false,
 }: IncidentCausalPanelProps) {
+  const [showTelemetryEvidence, setShowTelemetryEvidence] = useState(false);
   const bundle = selectedIncident?.bundle ?? null;
 
   // Combine live snapshot spans with spans cached when this incident ran
@@ -74,37 +78,45 @@ export function IncidentCausalPanel({
 
   const rootSpanTimes = citedSpans
     .filter((item) => item.span && item.span.service_id === bundle?.root_service_id)
-    .map((item) => Date.parse(item.span!.timestamp));
+    .map((item) => Date.parse(item.span!.timestamp))
+    .filter((ms) => Number.isFinite(ms));
   const sympSpanTimes = citedSpans
     .filter((item) => item.span && item.span.service_id === bundle?.symptom_service_id)
-    .map((item) => Date.parse(item.span!.timestamp));
+    .map((item) => Date.parse(item.span!.timestamp))
+    .filter((ms) => Number.isFinite(ms));
   const hasTemporalBounds = rootSpanTimes.length > 0 && sympSpanTimes.length > 0;
   const temporalOk = hasTemporalBounds
     ? Math.min(...rootSpanTimes) <= Math.max(...sympSpanTimes)
     : selectedIncident?.verdict.eval_scorecard.causal_path_valid ?? true;
 
   return (
-    <section className="flex h-full flex-col rounded-lg border border-[#1E2634] bg-[#10151E] p-4">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <GitMerge className="h-4 w-4 text-sky-400" />
-          <h2 className="text-sm font-semibold text-slate-100">
-            Incident Stream &amp; Causal Trace
-          </h2>
+    <section className="panel-surface flex h-full flex-col p-4">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2">
+            <GitMerge className="h-4 w-4 text-[#FF9900]" aria-hidden="true" />
+            <h2 className="text-sm font-semibold text-white">
+              Incidents &amp; Root Cause
+            </h2>
+          </div>
+          <p className="mt-0.5 text-xs text-[#94A3B8]">
+            Select an alert to see where the failure started and what metrics triggered it.
+          </p>
         </div>
 
         <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
           <span
-            className={`rounded border px-2 py-0.5 ${
-              anomalyReport.max_zscore >= 2.5
+            title="Highest statistical anomaly deviation across active services"
+            className={`rounded border px-2 py-0.5 font-sans ${
+              Number.isFinite(anomalyReport.max_zscore) && anomalyReport.max_zscore >= 2.5
                 ? "border-red-500/40 bg-red-500/10 text-red-300"
-                : "border-[#1E2634] bg-[#0D121A] text-slate-300"
+                : "border-[#2A3441] bg-[#0F1B2A] text-slate-300"
             }`}
           >
-            max z={anomalyReport.max_zscore.toFixed(2)}
+            Peak Anomaly: z={safeFixed(anomalyReport.max_zscore, 2)}
           </span>
           {anomalyReport.suggested_domain && anomalyReport.suggested_domain !== "unknown" && (
-            <span className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-amber-300">
+            <span className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-sans text-amber-300">
               {anomalyReport.suggested_domain}
             </span>
           )}
@@ -123,18 +135,18 @@ export function IncidentCausalPanel({
                 type="button"
                 aria-pressed={active}
                 onClick={() => onSelectIncident(inc.incident_id)}
-                className={`flex shrink-0 items-center gap-2 rounded-md border px-2.5 py-1.5 text-left transition-colors duration-150 ${
+                className={`flex min-h-[36px] shrink-0 items-center gap-2 rounded border px-2.5 py-1.5 text-left transition-colors duration-150 ${
                   active
-                    ? "border-sky-400/60 bg-[#161D29] text-slate-50"
-                    : "border-[#1E2634] bg-[#0D121A] text-slate-300 hover:border-slate-600"
+                    ? "border-[#539FE5]/60 bg-[#0F1B2A] text-white"
+                    : "border-[#2A3441] bg-[#0F1B2A]/60 text-slate-300 hover:border-[#414D5C]"
                 }`}
               >
-                <span className="font-mono text-[11px] font-semibold">{inc.incident_id}</span>
-                <span className="text-[11px] text-slate-400">{inc.scenario}</span>
+                <span className="text-xs font-medium text-white">{inc.scenario}</span>
                 <span
-                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${meta.badgeClass}`}
+                  title={meta.label}
+                  className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}
                 >
-                  {meta.label}
+                  {meta.humanLabel ?? meta.label}
                 </span>
               </button>
             );
@@ -143,25 +155,26 @@ export function IncidentCausalPanel({
       )}
 
       {/* Anomaly Detection & Alert Deduplication */}
-      <div className="border-t border-[#1E2634] py-3">
+      <div className="border-t border-[#2A3441] py-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-medium text-slate-300">
-            Anomaly Report &amp; Dedup Keys
+          <span className="text-xs font-medium text-slate-200">
+            Active Alerts
           </span>
           <div className="flex flex-wrap gap-1.5">
             {typeof anomalyReport.suppressed_alert_count === "number" &&
               anomalyReport.suppressed_alert_count > 0 && (
                 <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-emerald-300">
-                  O8 suppressed: {anomalyReport.suppressed_alert_count}
+                  {anomalyReport.suppressed_alert_count} duplicates grouped
                 </span>
               )}
             {anomalyReport.dedup_keys.length > 0 ? (
               anomalyReport.dedup_keys.map((dk) => (
                 <span
                   key={dk}
-                  className="rounded border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[11px] text-sky-300"
+                  title={`Deduplication group key: ${dk}`}
+                  className="rounded border border-[#539FE5]/35 bg-[#539FE5]/10 px-1.5 py-0.5 font-mono text-[11px] text-[#7AB8F5]"
                 >
-                  dedup:{dk}
+                  {dk}
                 </span>
               ))
             ) : (
@@ -177,22 +190,23 @@ export function IncidentCausalPanel({
             {anomalyReport.anomalies.map((al, idx) => (
               <div
                 key={`${al.service_id ?? "svc"}-${al.metric_key ?? idx}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#1E2634] bg-[#0D121A] px-2.5 py-1.5 text-xs"
+                className="flex items-start justify-between gap-2 rounded border border-[#2A3441] bg-[#0F1B2A] px-2.5 py-1.5 text-xs"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
                   <AlertTriangle
                     className={`h-3.5 w-3.5 shrink-0 ${
                       al.severity === "critical" ? "text-red-400" : "text-amber-400"
                     }`}
+                    aria-hidden="true"
                   />
-                  <span className="font-mono font-semibold text-slate-200">
+                  <span className="shrink-0 font-mono font-semibold text-slate-200">
                     {al.service_id || "cluster"}
                   </span>
-                  <span className="text-slate-300">{anomalySummaryText(al)}</span>
+                  <span className="min-w-0 break-words text-slate-300">{anomalySummaryText(al)}</span>
                 </div>
-                {al.zscore !== undefined && (
-                  <span className="font-mono text-[11px] tabular-nums text-amber-300">
-                    z={Number(al.zscore).toFixed(2)}
+                {al.zscore !== undefined && al.zscore !== null && (
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-amber-300">
+                    z={safeFixed(Number(al.zscore), 2)}
                   </span>
                 )}
               </div>
@@ -209,10 +223,10 @@ export function IncidentCausalPanel({
               return (
                 <div
                   key={`${idx}-${raw.slice(0, 16)}`}
-                  className={`flex items-start justify-between gap-2 rounded-md border px-2.5 py-1.5 font-mono text-[11px] ${
+                  className={`flex items-start justify-between gap-2 rounded border px-2.5 py-1.5 font-mono text-[11px] ${
                     tainted
                       ? "border-red-500/45 bg-red-500/10 text-red-300"
-                      : "border-[#1E2634] bg-[#0D121A] text-slate-300"
+                      : "border-[#2A3441] bg-[#0F1B2A] text-slate-300"
                   }`}
                 >
                   <div className="flex min-w-0 items-start gap-2">
@@ -237,33 +251,30 @@ export function IncidentCausalPanel({
 
       {/* Causal Proof Bundle Section */}
       {bundle ? (
-        <div className="flex flex-1 flex-col divide-y divide-[#1E2634]">
+        <div className="flex flex-1 flex-col divide-y divide-[#2A3441]">
           {/* Causal Path Propagation */}
-          <div className="py-3">
+          <div className="py-3.5">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-slate-300">
-                Causal Path (root to symptom)
+              <span className="text-xs font-medium text-slate-200">
+                Failure Path (Origin to Symptom)
               </span>
-              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-                <span className="inline-flex items-center gap-1 rounded border border-[#1E2634] bg-[#0D121A] px-2 py-0.5 text-slate-300">
-                  <Bot className="h-3 w-3 text-sky-400" />
+              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                <span className="inline-flex items-center gap-1 rounded border border-[#2A3441] bg-[#0F1B2A] px-2 py-0.5 text-slate-300">
+                  <Bot className="h-3 w-3 text-[#539FE5]" aria-hidden="true" />
                   {selectedIncident?.ai_diagnostics?.provider
                     ? `${selectedIncident.ai_diagnostics.provider}/${bundle.ai_model}`
                     : bundle.ai_model}
                 </span>
                 {selectedIncident?.ai_diagnostics && selectedIncident.ai_diagnostics.scrub_redactions > 0 && (
                   <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 tabular-nums text-emerald-300">
-                    redacted: {selectedIncident.ai_diagnostics.scrub_redactions}
+                    {selectedIncident.ai_diagnostics.scrub_redactions} secrets hidden
                   </span>
                 )}
                 {selectedIncident?.ai_diagnostics?.fallback_used && (
                   <span className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-amber-300">
-                    C7 Fallback
+                    Rule-Based Fallback
                   </span>
                 )}
-                <span className="rounded border border-[#1E2634] bg-[#0D121A] px-2 py-0.5 tabular-nums text-slate-400">
-                  retries: {bundle.retry_count}/2
-                </span>
               </div>
             </div>
 
@@ -274,28 +285,28 @@ export function IncidentCausalPanel({
                 return (
                   <div key={`${svc}-${idx}`} className="flex items-center gap-1.5">
                     <div
-                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs font-semibold ${
+                      className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-mono text-xs font-semibold ${
                         isRoot
                           ? "border-red-500/45 bg-red-500/10 text-red-300"
                           : isSymptom
                           ? "border-amber-500/45 bg-amber-500/10 text-amber-300"
-                          : "border-[#1E2634] bg-[#0D121A] text-slate-200"
+                          : "border-[#2A3441] bg-[#0F1B2A] text-slate-200"
                       }`}
                     >
                       <span>{svc}</span>
                       {isRoot && (
                         <span className="rounded bg-red-500/20 px-1 text-[10px] uppercase text-red-200">
-                          ROOT
+                          ROOT CAUSE
                         </span>
                       )}
                       {isSymptom && !isRoot && (
                         <span className="rounded bg-amber-500/20 px-1 text-[10px] uppercase text-amber-200">
-                          SYMPTOM
+                          AFFECTED
                         </span>
                       )}
                     </div>
                     {idx < bundle.causal_path.length - 1 && (
-                      <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+                      <ArrowRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
                     )}
                   </div>
                 );
@@ -303,97 +314,24 @@ export function IncidentCausalPanel({
             </div>
           </div>
 
-          {/* Cited OTel Spans with Temporal Precedence Check */}
-          <div className="py-3">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-slate-300">
-                Cited Telemetry Spans &amp; Temporal Precedence
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                  temporalOk
-                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
-                    : "border-red-500/45 bg-red-500/10 text-red-300"
-                }`}
-              >
-                {temporalOk ? (
-                  <CheckCircle2 className="h-3 w-3" />
-                ) : (
-                  <XCircle className="h-3 w-3" />
-                )}
-                t_cause &lt;= t_effect {temporalOk ? "VERIFIED" : "INVERTED"}
-              </span>
-            </div>
-
-            <div className="space-y-1.5">
-              {citedSpans.map(({ spanId, span }) => (
-                <div
-                  key={spanId}
-                  className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 font-mono text-[11px] ${
-                    span
-                      ? "border-[#1E2634] bg-[#0D121A]"
-                      : "border-red-500/40 bg-red-500/10"
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-sky-300">{spanId}</span>
-                    {span ? (
-                      <>
-                        <span className="rounded bg-[#161D29] px-1.5 py-0.5 text-slate-200">
-                          {span.service_id}
-                        </span>
-                        <span className="text-slate-300">
-                          {span.metric_key}={span.metric_value}
-                        </span>
-                        <span className="tabular-nums text-amber-300">
-                          z={span.anomaly_zscore.toFixed(2)}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-red-300">
-                        Span snapshot rotated or ungrounded citation
-                      </span>
-                    )}
-                  </div>
-                  {span && (
-                    <span className="inline-flex items-center gap-1 text-[11px] tabular-nums text-slate-400">
-                      <Clock className="h-3 w-3 text-slate-400" />
-                      {formatUtcTime(span.timestamp)}
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Scrubbed Root-Cause Summary */}
-          <div className="pt-3">
+          {/* AI Diagnosis Summary (Front and Center for Operators) */}
+          <div className="py-3.5">
             <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
-                <FileSearch className="h-3.5 w-3.5 text-emerald-400" />
-                Boundary-Scrubbed Root-Cause Summary
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200">
+                <FileSearch className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                Root-Cause Summary
               </span>
               <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[11px] text-emerald-300">
-                PII Scrubbed
+                Secrets Redacted
               </span>
             </div>
             <p className="max-w-[70ch] text-xs leading-relaxed text-slate-200">
               {bundle.summary}
             </p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {bundle.cited_metric_keys.map((mk) => (
-                <span
-                  key={mk}
-                  className="rounded border border-[#1E2634] bg-[#0D121A] px-1.5 py-0.5 font-mono text-[11px] text-slate-300"
-                >
-                  {mk}
-                </span>
-              ))}
-            </div>
             {selectedIncident?.knowledge_hints && selectedIncident.knowledge_hints.length > 0 && (
-              <div className="mt-3 rounded-md border border-[#1E2634] bg-[#0D121A] p-2.5">
-                <div className="mb-1 text-[11px] font-medium text-sky-300">
-                  Operational Knowledge Base Precedents ({selectedIncident.knowledge_hints.length})
+              <div className="mt-3 rounded border border-[#2A3441] bg-[#0F1B2A] p-2.5">
+                <div className="mb-1 text-[11px] font-medium text-[#7AB8F5]">
+                  Similar Past Incidents ({selectedIncident.knowledge_hints.length})
                 </div>
                 <ul className="space-y-1 font-mono text-[11px] text-slate-300">
                   {selectedIncident.knowledge_hints.map((hint, idx) => (
@@ -405,17 +343,112 @@ export function IncidentCausalPanel({
               </div>
             )}
           </div>
+
+          {/* Progressive Disclosure: Cited OTel Spans & Temporal Precedence */}
+          <div className="pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                aria-expanded={showTelemetryEvidence}
+                onClick={() => setShowTelemetryEvidence((prev) => !prev)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded border border-[#2A3441] bg-[#0F1B2A] px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:border-[#414D5C] hover:text-white"
+              >
+                <span>
+                  {showTelemetryEvidence ? "Hide" : "Show"} Telemetry Evidence ({citedSpans.length} spans)
+                </span>
+                {showTelemetryEvidence ? (
+                  <ChevronUp className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                )}
+              </button>
+
+              <span
+                title="Root cause metric timestamp must precede downstream symptom timestamp"
+                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                  temporalOk
+                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                    : "border-red-500/45 bg-red-500/10 text-red-300"
+                }`}
+              >
+                {temporalOk ? (
+                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                ) : (
+                  <XCircle className="h-3 w-3" aria-hidden="true" />
+                )}
+                Timing Order: {temporalOk ? "Verified" : "Mismatch"}
+              </span>
+            </div>
+
+            {showTelemetryEvidence && (
+              <div className="mt-2.5 space-y-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {bundle.cited_metric_keys.map((mk) => (
+                    <span
+                      key={mk}
+                      className="rounded border border-[#2A3441] bg-[#0F1B2A] px-1.5 py-0.5 font-mono text-[11px] text-slate-300"
+                    >
+                      {mk}
+                    </span>
+                  ))}
+                  <span className="rounded border border-[#2A3441] bg-[#0F1B2A] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-slate-400">
+                    AI retries: {bundle.retry_count}/2
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {citedSpans.map(({ spanId, span }) => (
+                    <div
+                      key={spanId}
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded border px-2.5 py-1.5 font-mono text-[11px] ${
+                        span
+                          ? "border-[#2A3441] bg-[#0F1B2A]"
+                          : "border-red-500/40 bg-red-500/10"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-[#7AB8F5]">{spanId}</span>
+                        {span ? (
+                          <>
+                            <span className="rounded bg-[#161E2D] px-1.5 py-0.5 text-slate-200">
+                              {span.service_id}
+                            </span>
+                            <span className="text-slate-300">
+                              {span.metric_key}={span.metric_value}
+                            </span>
+                            <span className="tabular-nums text-amber-300">
+                              z={safeFixed(span.anomaly_zscore, 2)}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-red-300">
+                            Span snapshot rotated or ungrounded citation
+                          </span>
+                        )}
+                      </div>
+                      {span && (
+                        <span className="inline-flex items-center gap-1 text-[11px] tabular-nums text-slate-400">
+                          <Clock className="h-3 w-3 text-slate-400" aria-hidden="true" />
+                          {formatUtcTime(span.timestamp)}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col items-center justify-center rounded-md border border-dashed border-[#1E2634] bg-[#0D121A] p-8 text-center">
-          <CheckCircle2 className="mb-2 h-6 w-6 text-emerald-400" />
+        <div className="flex flex-1 flex-col items-center justify-center rounded-md border border-dashed border-[#2A3441] bg-[#0F1B2A] p-8 text-center">
+          <CheckCircle2 className="mb-2 h-6 w-6 text-emerald-400" aria-hidden="true" />
           <p className="text-sm font-medium text-slate-200">
-            No Active Incidents
+            All Services Healthy
           </p>
           <p className="mt-1 max-w-md text-xs text-slate-400">
             {isProdMode
-              ? "All monitored services are within SLO thresholds. New bundles submitted to POST /api/v1/verify appear here."
-              : "Trigger any drill in the bar above to inspect causal slicing, span grounding, and TVK proof evaluation."}
+              ? "All monitored services are within normal thresholds. New alerts appear here automatically."
+              : "Click Scan Services or choose a test scenario above to inspect root-cause tracing and safety verification."}
           </p>
         </div>
       )}

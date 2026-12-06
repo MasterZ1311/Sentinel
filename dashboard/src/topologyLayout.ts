@@ -47,7 +47,7 @@ const NODE_TYPE_RANK: Record<string, number> = {
 };
 
 function getNodeRank(node: ServiceNode): number {
-  return NODE_TYPE_RANK[node.node_type.toLowerCase()] ?? 1;
+  return NODE_TYPE_RANK[(node.node_type ?? "").toLowerCase()] ?? 1;
 }
 
 /**
@@ -58,7 +58,15 @@ export function computeTopologyLayout(
   nodes: ServiceNode[],
   edges: ServiceEdge[]
 ): TopologyLayout {
-  if (nodes.length === 0) {
+  const uniqueNodes: ServiceNode[] = [];
+  const seenNodeIds = new Set<string>();
+  for (const n of nodes) {
+    if (!n?.service_id || seenNodeIds.has(n.service_id)) continue;
+    seenNodeIds.add(n.service_id);
+    uniqueNodes.push(n);
+  }
+
+  if (uniqueNodes.length === 0) {
     return {
       width: MIN_WIDTH,
       height: MIN_HEIGHT,
@@ -70,18 +78,26 @@ export function computeTopologyLayout(
     };
   }
 
-  const nodeIds = new Set(nodes.map((n) => n.service_id));
-  const nodeIndex = new Map<string, number>(nodes.map((n, idx) => [n.service_id, idx]));
-  const nodeById = new Map<string, ServiceNode>(nodes.map((n) => [n.service_id, n]));
+  const nodeIds = new Set(uniqueNodes.map((n) => n.service_id));
+  const nodeIndex = new Map<string, number>(uniqueNodes.map((n, idx) => [n.service_id, idx]));
+  const nodeById = new Map<string, ServiceNode>(uniqueNodes.map((n) => [n.service_id, n]));
 
-  const validEdges = edges.filter(
-    (e) => nodeIds.has(e.source) && nodeIds.has(e.target) && e.source !== e.target
-  );
+  const seenEdgeKeys = new Set<string>();
+  const validEdges: ServiceEdge[] = [];
+  for (const e of edges) {
+    if (!e || !nodeIds.has(e.source) || !nodeIds.has(e.target) || e.source === e.target) {
+      continue;
+    }
+    const edgeKey = `${e.source}->${e.target}`;
+    if (seenEdgeKeys.has(edgeKey)) continue;
+    seenEdgeKeys.add(edgeKey);
+    validEdges.push(e);
+  }
 
   // Detect back-edges via DFS so cycles never trap topological layering.
   const outgoing = new Map<string, string[]>();
   const rawIncomingCount = new Map<string, number>();
-  for (const n of nodes) {
+  for (const n of uniqueNodes) {
     outgoing.set(n.service_id, []);
     rawIncomingCount.set(n.service_id, 0);
   }
@@ -92,7 +108,7 @@ export function computeTopologyLayout(
 
   const state = new Map<string, 0 | 1 | 2>();
   const backEdgeKeys = new Set<string>();
-  const dfsRoots = [...nodes].sort((a, b) => {
+  const dfsRoots = [...uniqueNodes].sort((a, b) => {
     const inDiff =
       (rawIncomingCount.get(a.service_id) ?? 0) - (rawIncomingCount.get(b.service_id) ?? 0);
     if (inDiff !== 0) return inDiff;
@@ -124,7 +140,7 @@ export function computeTopologyLayout(
   const dagOut = new Map<string, string[]>();
   const dagIn = new Map<string, string[]>();
   const inDeg = new Map<string, number>();
-  for (const n of nodes) {
+  for (const n of uniqueNodes) {
     dagOut.set(n.service_id, []);
     dagIn.set(n.service_id, []);
     inDeg.set(n.service_id, 0);
@@ -160,7 +176,7 @@ export function computeTopologyLayout(
     }
   }
 
-  for (const n of nodes) {
+  for (const n of uniqueNodes) {
     if (!layerOf.has(n.service_id)) {
       layerOf.set(n.service_id, 0);
     }
@@ -168,7 +184,7 @@ export function computeTopologyLayout(
 
   const maxLayer = Math.max(0, ...Array.from(layerOf.values()));
   const layerBuckets: string[][] = Array.from({ length: maxLayer + 1 }, () => []);
-  for (const n of nodes) {
+  for (const n of uniqueNodes) {
     layerBuckets[layerOf.get(n.service_id) ?? 0].push(n.service_id);
   }
 

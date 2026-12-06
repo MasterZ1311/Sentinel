@@ -2,6 +2,7 @@ import type { ServiceNode, VerdictStatus } from "./types";
 
 export interface VerdictMeta {
   label: string;
+  humanLabel?: string;
   badgeClass: string;
   borderClass: string;
   textClass: string;
@@ -11,6 +12,7 @@ export interface VerdictMeta {
 const VERDICT_META_MAP: Record<VerdictStatus, VerdictMeta> = {
   approved_auto: {
     label: "APPROVED_AUTO",
+    humanLabel: "Safe Auto-Fix",
     badgeClass: "bg-emerald-500/15 text-emerald-400 border-emerald-500/40",
     borderClass: "border-emerald-500/40",
     textClass: "text-emerald-400",
@@ -18,6 +20,7 @@ const VERDICT_META_MAP: Record<VerdictStatus, VerdictMeta> = {
   },
   awaiting_hitl: {
     label: "AWAITING_HITL",
+    humanLabel: "Needs Approval",
     badgeClass: "bg-amber-500/15 text-amber-400 border-amber-500/40",
     borderClass: "border-amber-500/40",
     textClass: "text-amber-400",
@@ -25,6 +28,7 @@ const VERDICT_META_MAP: Record<VerdictStatus, VerdictMeta> = {
   },
   rejected_taint: {
     label: "REJECTED_TAINT",
+    humanLabel: "Blocked (Untrusted)",
     badgeClass: "bg-red-500/15 text-red-400 border-red-500/45",
     borderClass: "border-red-500/45",
     textClass: "text-red-400",
@@ -32,6 +36,7 @@ const VERDICT_META_MAP: Record<VerdictStatus, VerdictMeta> = {
   },
   rejected_causal: {
     label: "REJECTED_CAUSAL",
+    humanLabel: "Blocked (No Proof)",
     badgeClass: "bg-red-500/15 text-red-400 border-red-500/45",
     borderClass: "border-red-500/45",
     textClass: "text-red-400",
@@ -39,6 +44,7 @@ const VERDICT_META_MAP: Record<VerdictStatus, VerdictMeta> = {
   },
   rejected_n1: {
     label: "REJECTED_N1",
+    humanLabel: "Blocked (Overload Risk)",
     badgeClass: "bg-red-500/15 text-red-400 border-red-500/45",
     borderClass: "border-red-500/45",
     textClass: "text-red-400",
@@ -46,6 +52,7 @@ const VERDICT_META_MAP: Record<VerdictStatus, VerdictMeta> = {
   },
   rejected_latched: {
     label: "REJECTED_LATCHED",
+    humanLabel: "Stopped (Loop Limit)",
     badgeClass: "bg-red-500/15 text-red-400 border-red-500/45",
     borderClass: "border-red-500/45",
     textClass: "text-red-400",
@@ -53,6 +60,7 @@ const VERDICT_META_MAP: Record<VerdictStatus, VerdictMeta> = {
   },
   rejected_dry_run: {
     label: "REJECTED_DRY_RUN",
+    humanLabel: "Blocked (Policy)",
     badgeClass: "bg-red-500/15 text-red-400 border-red-500/45",
     borderClass: "border-red-500/45",
     textClass: "text-red-400",
@@ -60,9 +68,39 @@ const VERDICT_META_MAP: Record<VerdictStatus, VerdictMeta> = {
   },
 };
 
+const NON_VERDICT_STATUS_MAP: Record<string, VerdictMeta> = {
+  shadow_verified: {
+    label: "SHADOW_VERIFIED",
+    humanLabel: "Shadow Verified",
+    badgeClass: "bg-sky-500/15 text-sky-300 border-sky-500/40",
+    borderClass: "border-sky-500/40",
+    textClass: "text-sky-300",
+    description: "Verified through all TVK safety gates and dry-run in zero-mutation Shadow Audit mode",
+  },
+  verifying_hold: {
+    label: "VERIFYING_HOLD",
+    humanLabel: "Verifying Recovery",
+    badgeClass: "bg-amber-500/15 text-amber-300 border-amber-500/40",
+    borderClass: "border-amber-500/40",
+    textClass: "text-amber-300",
+    description: "Remediation applied; post-execution hold window is verifying recovery",
+  },
+  rejected_by_operator: {
+    label: "REJECTED_BY_OPERATOR",
+    humanLabel: "Declined by Operator",
+    badgeClass: "bg-slate-700/50 text-slate-300 border-slate-500/50",
+    borderClass: "border-slate-500/50",
+    textClass: "text-slate-300",
+    description: "Operator vetoed execution during HITL Proof Card review",
+  },
+};
+
 export function getVerdictMeta(status: string): VerdictMeta {
   if (status in VERDICT_META_MAP) {
     return VERDICT_META_MAP[status as VerdictStatus];
+  }
+  if (status in NON_VERDICT_STATUS_MAP) {
+    return NON_VERDICT_STATUS_MAP[status];
   }
   return {
     label: status.toUpperCase(),
@@ -71,6 +109,22 @@ export function getVerdictMeta(status: string): VerdictMeta {
     textClass: "text-slate-300",
     description: "Verification state reported by TVK",
   };
+}
+
+export function triggerTextDownload(
+  filename: string,
+  content: string,
+  mimeType: string
+): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function formatUtcTime(iso: string | undefined | null): string {
@@ -85,15 +139,26 @@ export function formatUtcTime(iso: string | undefined | null): string {
   return `${hh}:${mm}:${ss}.${mmm}Z`;
 }
 
-export function formatPct(ratio: number | undefined | null, digits = 1): string {
-  if (ratio === undefined || ratio === null || Number.isNaN(ratio)) {
-    return "0.0%";
+export function safeFixed(value: unknown, digits = 2, fallback = "0.00"): string {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value.toFixed(digits);
   }
-  return `${(ratio * 100).toFixed(digits)}%`;
+  return fallback;
+}
+
+export function formatPct(ratio: number | undefined | null, digits = 1): string {
+  if (typeof ratio !== "number" || !Number.isFinite(ratio)) {
+    return `${(0).toFixed(digits)}%`;
+  }
+  const pct = ratio * 100;
+  if (!Number.isFinite(pct)) {
+    return `${(0).toFixed(digits)}%`;
+  }
+  return `${pct.toFixed(digits)}%`;
 }
 
 export function shortHash(value: string | undefined | null, lead = 8, tail = 6): string {
-  if (!value) return "—";
+  if (!value) return "--";
   if (tail <= 0) {
     if (value.length <= lead + 3) return value;
     return `${value.slice(0, lead)}...`;
@@ -105,23 +170,49 @@ export function shortHash(value: string | undefined | null, lead = 8, tail = 6):
 export type HealthTone = "healthy" | "warning" | "critical";
 
 export function classifyNodeHealth(node: ServiceNode): HealthTone {
-  const poolRatio = node.max_connections > 0 ? node.active_connections / node.max_connections : 0;
+  const maxConn =
+    typeof node.max_connections === "number" && Number.isFinite(node.max_connections)
+      ? node.max_connections
+      : 0;
+  const activeConn =
+    typeof node.active_connections === "number" && Number.isFinite(node.active_connections)
+      ? node.active_connections
+      : 0;
+  const poolRatio = maxConn > 0 ? activeConn / maxConn : 0;
+  const healthyReplicas =
+    typeof node.healthy_replicas === "number" && Number.isFinite(node.healthy_replicas)
+      ? node.healthy_replicas
+      : 0;
+  const replicas =
+    typeof node.replicas === "number" && Number.isFinite(node.replicas) ? node.replicas : 0;
+  const memUtil =
+    typeof node.mem_util === "number" && Number.isFinite(node.mem_util) ? node.mem_util : 0;
+  const cpuUtil =
+    typeof node.cpu_util === "number" && Number.isFinite(node.cpu_util) ? node.cpu_util : 0;
+  const errorRate =
+    typeof node.error_rate === "number" && Number.isFinite(node.error_rate) ? node.error_rate : 0;
+  const p99 =
+    typeof node.p99_latency_ms === "number" && Number.isFinite(node.p99_latency_ms)
+      ? node.p99_latency_ms
+      : 0;
+  const sha = typeof node.current_git_sha === "string" ? node.current_git_sha : "";
+
   if (
-    node.healthy_replicas === 0 ||
-    node.mem_util > 0.85 ||
-    node.error_rate > 0.05 ||
-    node.p99_latency_ms > 400 ||
+    healthyReplicas === 0 ||
+    memUtil > 0.85 ||
+    errorRate > 0.05 ||
+    p99 > 400 ||
     (node.node_type === "database" && poolRatio >= 0.75) ||
-    node.current_git_sha.startsWith("bad")
+    sha.startsWith("bad")
   ) {
     return "critical";
   }
   if (
-    node.healthy_replicas < node.replicas ||
-    node.mem_util > 0.8 ||
-    node.cpu_util > 0.8 ||
-    node.p99_latency_ms > 250 ||
-    node.error_rate > 0.03 ||
+    healthyReplicas < replicas ||
+    memUtil > 0.8 ||
+    cpuUtil > 0.8 ||
+    p99 > 250 ||
+    errorRate > 0.03 ||
     (node.node_type === "database" && poolRatio > 0.65)
   ) {
     return "warning";
