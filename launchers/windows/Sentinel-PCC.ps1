@@ -185,13 +185,18 @@ if (-not $NoSandbox -and $env:SENTINEL_SANDBOX_MODE -eq "http") {
     else {
         $sbOut = Join-Path $LogDir "sandbox.out.log"
         $sbErr = Join-Path $LogDir "sandbox.err.log"
-        $sbProc = Start-Process -FilePath $Py `
-            -ArgumentList @("-m", "uvicorn", "sandbox.target_app:app", "--host", $HostAddr, "--port", "$SandboxPort", "--log-level", "warning") `
-            -WorkingDirectory $RepoRoot `
-            -RedirectStandardOutput $sbOut `
-            -RedirectStandardError $sbErr `
-            -WindowStyle Hidden `
-            -PassThru
+        $sbStartArgs = @{
+            FilePath               = $Py
+            ArgumentList           = @("-m", "uvicorn", "sandbox.target_app:app", "--host", $HostAddr, "--port", "$SandboxPort", "--log-level", "warning")
+            WorkingDirectory       = $RepoRoot
+            RedirectStandardOutput = $sbOut
+            RedirectStandardError  = $sbErr
+            PassThru               = $true
+        }
+        if ($env:OS -eq "Windows_NT" -or $PSVersionTable.Platform -eq "Win32NT") {
+            $sbStartArgs.WindowStyle = "Hidden"
+        }
+        $sbProc = Start-Process @sbStartArgs
         $sandboxPid = $sbProc.Id
 
         $sbDeadline = (Get-Date).AddSeconds(15)
@@ -218,13 +223,18 @@ elseif ([string]::IsNullOrWhiteSpace($env:SENTINEL_SANDBOX_MODE)) {
 
 $cpOut = Join-Path $LogDir "controlplane.out.log"
 $cpErr = Join-Path $LogDir "controlplane.err.log"
-$cpProc = Start-Process -FilePath $Py `
-    -ArgumentList @("-m", "uvicorn", "sentinel_pcc.app:app", "--host", $HostAddr, "--port", "$Port", "--log-level", "info") `
-    -WorkingDirectory $RepoRoot `
-    -RedirectStandardOutput $cpOut `
-    -RedirectStandardError $cpErr `
-    -WindowStyle Hidden `
-    -PassThru
+$cpStartArgs = @{
+    FilePath               = $Py
+    ArgumentList           = @("-m", "uvicorn", "sentinel_pcc.app:app", "--host", $HostAddr, "--port", "$Port", "--log-level", "info")
+    WorkingDirectory       = $RepoRoot
+    RedirectStandardOutput = $cpOut
+    RedirectStandardError  = $cpErr
+    PassThru               = $true
+}
+if ($env:OS -eq "Windows_NT" -or $PSVersionTable.Platform -eq "Win32NT") {
+    $cpStartArgs.WindowStyle = "Hidden"
+}
+$cpProc = Start-Process @cpStartArgs
 
 $cpDeadline = (Get-Date).AddSeconds(20)
 $ready = $false

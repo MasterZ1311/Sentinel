@@ -35,6 +35,16 @@ from sentinel_pcc.investigator import (
 )
 
 
+from sentinel_pcc.investigator.agent import _DEFAULT_GLOBAL_LLM_LIMITER
+
+
+@pytest.fixture(autouse=True)
+def _reset_global_llm_limiter():
+    _DEFAULT_GLOBAL_LLM_LIMITER.reconfigure(requests_per_minute=60.0, burst=15.0, reset_tokens=True)
+    yield
+    _DEFAULT_GLOBAL_LLM_LIMITER.reconfigure(requests_per_minute=60.0, burst=15.0, reset_tokens=True)
+
+
 def _base_nodes(
     *,
     orders_mem: float = 0.50,
