@@ -82,4 +82,9 @@ test("Electron builder configuration includes Windows, macOS, and Linux targets 
       `Missing desktop icon asset: ${asset}`
     );
   }
+  assert.match(builderYml, /to:\s*backend\/sentinel_pcc/);
+  assert.match(builderYml, /to:\s*backend\/eops/);
+
+  const mainSrc = fs.readFileSync(path.join(DESKTOP_ROOT, "src/main.cjs"), "utf-8");
+  assert.match(mainSrc, /const healthy = await probeHealth\(candidate\)/);
 });

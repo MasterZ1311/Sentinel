@@ -44,7 +44,13 @@ fi
 export PYTHONPATH="${REPO_ROOT}"
 export SENTINEL_ENV="${SENTINEL_ENV:-sandbox}"
 export SENTINEL_SANDBOX_MODE="${SENTINEL_SANDBOX_MODE:-memory}"
+export SENTINEL_LLM_PROVIDER="${SENTINEL_LLM_PROVIDER:-deterministic}"
 export SENTINEL_LEDGER_PATH="${SENTINEL_LEDGER_PATH:-${STATE_DIR}/poem_ledger.db}"
+
+if [[ ! -f "${REPO_ROOT}/dashboard/dist/index.html" ]] && command -v npm >/dev/null 2>&1 && [[ -d "${REPO_ROOT}/dashboard/node_modules" ]]; then
+  echo "Building dashboard SPA bundle..."
+  npm --prefix "${REPO_ROOT}/dashboard" run build
+fi
 
 "${PYTHON_BIN}" -m uvicorn sentinel_pcc.app:app --host "${HOST}" --port "${PORT}" \
   >"${STATE_DIR}/controlplane.log" 2>&1 &

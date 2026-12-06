@@ -19,7 +19,9 @@ if (Test-Path $desktopShortcut) {
     Write-Host "Removed Desktop shortcut: $desktopShortcut"
 }
 
-$regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\sentinel-pcc-app.cmd"
-if (Test-Path $regPath) {
-    Remove-Item $regPath -Recurse -Force
+foreach ($appKey in @("Sentinel-PCC.cmd", "sentinel-pcc-app.cmd")) {
+    $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\$appKey"
+    if (Test-Path $regPath) {
+        Remove-Item $regPath -Recurse -Force
+    }
 }

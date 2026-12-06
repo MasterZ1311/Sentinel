@@ -165,7 +165,10 @@ if ([string]::IsNullOrWhiteSpace($env:SENTINEL_SANDBOX_TOKEN)) {
 if ([string]::IsNullOrWhiteSpace($env:SENTINEL_LLM_PROVIDER)) {
     $env:SENTINEL_LLM_PROVIDER = "deterministic"
 }
-if ([string]::IsNullOrWhiteSpace($env:SENTINEL_SANDBOX_MODE)) {
+if ($NoSandbox) {
+    $env:SENTINEL_SANDBOX_MODE = "memory"
+}
+elseif ([string]::IsNullOrWhiteSpace($env:SENTINEL_SANDBOX_MODE)) {
     $env:SENTINEL_SANDBOX_MODE = "live"
 }
 if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {

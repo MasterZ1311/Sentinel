@@ -113,23 +113,34 @@ if (-not [string]::IsNullOrWhiteSpace($ControlPlaneToken)) {
     $AuthHeaders = @{ "X-Control-Plane-Token" = $ControlPlaneToken }
 }
 
-# 3. EOP Catalog, Unified State & Telemetry Snapshot
-$eopsResp = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/eops" -Headers $AuthHeaders
-Assert-Condition ($eopsResp.StatusCode -eq 200) "GET /api/v1/eops expected 200, got $($eopsResp.StatusCode)"
-$eopsRaw = ConvertFrom-Json -InputObject $eopsResp.Body
-$eopsJson = @($eopsRaw)
-Assert-Condition ($eopsJson.Count -ge 4) "Expected >= 4 registered EOPs, got $($eopsJson.Count)"
+# 3. EOP Catalog, Unified State & Telemetry Snapshot (or confirm prod read-auth lock without token)
+$hasToken = -not [string]::IsNullOrWhiteSpace($ControlPlaneToken)
+$requiresProdReadAuth = ($healthJson.environment -eq "prod") -or ($EnvironmentMode -eq "prod")
+$snap = $null
 
-$snapResp = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/telemetry/snapshot" -Headers $AuthHeaders
-Assert-Condition ($snapResp.StatusCode -eq 200) "GET /api/v1/telemetry/snapshot expected 200, got $($snapResp.StatusCode)"
-$snapPayload = $snapResp.Body | ConvertFrom-Json
-$snap = $snapPayload.snapshot
-Assert-Condition ($snap.nodes.Count -ge 4) "Expected >= 4 topology nodes, got $($snap.nodes.Count)"
-Assert-Condition ($snap.spans.Count -ge 2) "Expected >= 2 causal spans, got $($snap.spans.Count)"
+if ($requiresProdReadAuth -and -not $hasToken) {
+    $unauthRead = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/eops" -Headers @{}
+    Assert-Condition ($unauthRead.StatusCode -eq 401) "Unauthenticated GET /api/v1/eops in prod expected 401, got $($unauthRead.StatusCode)"
+    Write-Host "[PASS] 3. GET /api/v1/eops without token in prod -> HTTP 401 (read auth enforced; pass -ControlPlaneToken for full verification)"
+}
+else {
+    $eopsResp = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/eops" -Headers $AuthHeaders
+    Assert-Condition ($eopsResp.StatusCode -eq 200) "GET /api/v1/eops expected 200, got $($eopsResp.StatusCode)"
+    $eopsRaw = ConvertFrom-Json -InputObject $eopsResp.Body
+    $eopsJson = @($eopsRaw)
+    Assert-Condition ($eopsJson.Count -ge 4) "Expected >= 4 registered EOPs, got $($eopsJson.Count)"
 
-$stateResp = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/state" -Headers $AuthHeaders
-Assert-Condition ($stateResp.StatusCode -eq 200) "GET /api/v1/state expected 200, got $($stateResp.StatusCode)"
-Write-Host "[PASS] 3. GET /api/v1/eops ($($eopsJson.Count) EOPs), /api/v1/telemetry/snapshot ($($snap.nodes.Count) nodes), & /api/v1/state"
+    $snapResp = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/telemetry/snapshot" -Headers $AuthHeaders
+    Assert-Condition ($snapResp.StatusCode -eq 200) "GET /api/v1/telemetry/snapshot expected 200, got $($snapResp.StatusCode)"
+    $snapPayload = $snapResp.Body | ConvertFrom-Json
+    $snap = $snapPayload.snapshot
+    Assert-Condition ($snap.nodes.Count -ge 4) "Expected >= 4 topology nodes, got $($snap.nodes.Count)"
+    Assert-Condition ($snap.spans.Count -ge 2) "Expected >= 2 causal spans, got $($snap.spans.Count)"
+
+    $stateResp = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/state" -Headers $AuthHeaders
+    Assert-Condition ($stateResp.StatusCode -eq 200) "GET /api/v1/state expected 200, got $($stateResp.StatusCode)"
+    Write-Host "[PASS] 3. GET /api/v1/eops ($($eopsJson.Count) EOPs), /api/v1/telemetry/snapshot ($($snap.nodes.Count) nodes), & /api/v1/state"
+}
 
 # 4. Unauthenticated Inventory & Verify Mutations Must Fail Closed (401)
 $unauthInvBody = @{
@@ -166,6 +177,12 @@ else {
 }
 
 # 6. POST /api/v1/verify Grounded CPB + Idempotency-Key Replay
+if ($null -eq $snap) {
+    Write-Host "[SKIP] 6. Authenticated POST /api/v1/verify checks skipped (prod mode requires -ControlPlaneToken)"
+    Write-Host "[SKIP] 7. Authenticated AI Oops poison check skipped (prod mode requires -ControlPlaneToken)"
+    Write-Host "=== Partial Verification Passed (Unauthenticated Edge Checks OK) ==="
+    exit 0
+}
 $ordersSpan = $snap.spans | Where-Object { $_.service_id -eq "orders-service" } | Select-Object -First 1
 $gwSpan = $snap.spans | Where-Object { $_.service_id -eq "api-gateway" } | Select-Object -Last 1
 Assert-Condition ($null -ne $ordersSpan -and $null -ne $gwSpan) "Live snapshot missing orders-service or api-gateway span"

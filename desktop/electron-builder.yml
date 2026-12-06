@@ -14,6 +14,12 @@ files:
 extraResources:
   - from: ../dashboard/dist
     to: dashboard-dist
+  - from: ../sentinel_pcc
+    to: backend/sentinel_pcc
+  - from: ../eops
+    to: backend/eops
+  - from: ../sandbox
+    to: backend/sandbox
 
 mac:
   category: public.app-category.developer-tools

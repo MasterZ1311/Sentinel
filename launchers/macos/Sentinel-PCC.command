@@ -74,9 +74,14 @@ export PYTHONUNBUFFERED=1
 export SENTINEL_ENV="${SENTINEL_ENV:-sandbox}"
 export SENTINEL_LEDGER_PATH="${SENTINEL_LEDGER_PATH:-${STATE_DIR}/poem_ledger.db}"
 export SENTINEL_SANDBOX_TOKEN="${SENTINEL_SANDBOX_TOKEN:-dev-sandbox-token}"
-export SENTINEL_LLM_PROVIDER="${SENTINEL_LLM_PROVIDER:-mock}"
+export SENTINEL_LLM_PROVIDER="${SENTINEL_LLM_PROVIDER:-deterministic}"
 export SENTINEL_SANDBOX_MODE="${SENTINEL_SANDBOX_MODE:-http}"
 export SENTINEL_TARGET_BASE_URL="${SENTINEL_TARGET_BASE_URL:-${SB_URL}}"
+
+if [[ ! -f "${REPO_ROOT}/dashboard/dist/index.html" ]] && command -v npm >/dev/null 2>&1 && [[ -d "${REPO_ROOT}/dashboard/node_modules" ]]; then
+  echo "Building dashboard SPA bundle..."
+  npm --prefix "${REPO_ROOT}/dashboard" run build
+fi
 
 SB_PID=""
 CP_PID=""

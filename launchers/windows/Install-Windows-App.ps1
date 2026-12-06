@@ -57,10 +57,12 @@ else {
     }
 
     if (-not $SkipRegistry) {
-        $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\sentinel-pcc-app.cmd"
-        New-Item -Path $regPath -Force | Out-Null
-        Set-ItemProperty -Path $regPath -Name "(default)" -Value $LauncherCmd
-        Set-ItemProperty -Path $regPath -Name "Path" -Value $PSScriptRoot
+        foreach ($appKey in @("Sentinel-PCC.cmd", "sentinel-pcc-app.cmd")) {
+            $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\$appKey"
+            New-Item -Path $regPath -Force | Out-Null
+            Set-ItemProperty -Path $regPath -Name "(default)" -Value $LauncherCmd
+            Set-ItemProperty -Path $regPath -Name "Path" -Value $PSScriptRoot
+        }
     }
 }
 

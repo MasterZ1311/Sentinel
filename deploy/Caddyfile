@@ -10,15 +10,19 @@
 {$SENTINEL_SITE_ADDRESS::80} {
 	encode zstd gzip
 
+	@https_req {
+		protocol https
+	}
+
 	header {
 		-Server
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		Permissions-Policy "geolocation=(), microphone=(), camera=()"
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 	}
+	header @https_req Strict-Transport-Security "max-age=31536000; includeSubDomains"
 
 	# Optional Defense-in-Depth for Public Internet Prod Deployments:
 	# Mutating routes (/api/v1/inventory, /api/v1/incidents/*/{approve,reject}) enforce X-Control-Plane-Token
