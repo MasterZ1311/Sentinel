@@ -62,7 +62,9 @@ Onboard any production microservice fleet in minutes using `sentinel.yaml` + Pus
    sentinel-pcc check -c sentinel.yaml
    sentinel-pcc doctor -c sentinel.yaml
    sentinel-pcc simulate --target orders-db --action restart_service --replicas 1 --healthy-replicas 1
+   sentinel-pcc status --strict
    sentinel-pcc verify-ledger --db ./data/poem_ledger.db
+   sentinel-pcc hitl approve <VERDICT_ID> --operator alice-sre
    sentinel-pcc gameday --target orders-service --attack latency_spike
    sentinel-pcc serve -c sentinel.yaml --host 0.0.0.0 --port 8000
    ```

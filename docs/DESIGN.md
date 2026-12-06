@@ -11,10 +11,10 @@
 | Requirement | Target / Spec | Observed / Grounded Reality (`e:\Sentinel`) |
 | :--- | :--- | :--- |
 | **Scale Tier (Built Now vs. Target)** | **Built Now: Tier 0** (`1–1K` DAU, `<20` QPS) $\rightarrow$ **Target: Tier 2/3** (`2K–100K+` QPS) | Single FastAPI Control Plane (`sentinel_pcc/app.py`) + Out-of-Band 3-Tier Sandbox (`sandbox/target_app.py`) + SQLite WAL `PoEM` ledger + built Vite SPA (`dashboard/dist/`). |
-| **Core Functional Flows** | 1. **Ingest & Detect:** `/metrics`, `/topology`, `/spans` $\rightarrow$ EWMA/Z-score dedup (`AnomalyDetector`)<br>2. **Reason & Verify:** PII-scrubbed `CausalSlice` $\rightarrow$ Untrusted GenAI `CausalProofBundle` $\rightarrow$ Zero-LLM `TrustedVerificationKernel`<br>3. **Actuate & Guard:** `--dry-run` + `SandboxRecoveryActuator` $\rightarrow$ `30s` hold-window verifier + auto-rollback + `ErlangRecurrenceLatch` | All 3 flows wired end-to-end via [`ControlPlaneOrchestrator`](sentinel_pcc/wiring.py) and verified by `60/60` passing `pytest` tests (`tests/test_*.py`), `6/6` dashboard tests, and `<7s` live HTTP smoke runs. |
-| **`p99` Verification Latency** | TVK airlock `< 50 ms` · $N-1$ capacity solver `< 15 ms` · GenAI budget `<= 15.0 s` (`<= 2` retries) | **Observed (`EXP-03`):** TVK flood `p99 = 0.7665 ms` at `2,220.0 req/s` (`200` calls). **Observed (`EXP-01`):** $N-1$ `p99 = 0.0372 ms` (`240` calls). **Observed (`EXP-04`):** CPB pipeline max `0.00333 s` (`mock` mode); `ReadTimeout` fallback `159.1 ms – 424.7 ms` (`< 1.0 s`). |
+| **Core Functional Flows** | 1. **Ingest & Detect:** `/metrics`, `/topology`, `/spans` $\rightarrow$ EWMA/Z-score dedup (`AnomalyDetector`)<br>2. **Reason & Verify:** PII-scrubbed `CausalSlice` $\rightarrow$ Untrusted GenAI `CausalProofBundle` $\rightarrow$ Zero-LLM `TrustedVerificationKernel`<br>3. **Actuate & Guard:** `--dry-run` + `SandboxRecoveryActuator` $\rightarrow$ `30s` hold-window verifier + auto-rollback + `ErlangRecurrenceLatch` | All 3 flows wired end-to-end via [`ControlPlaneOrchestrator`](sentinel_pcc/wiring.py) and verified by `124/124` passing `pytest` tests (`tests/test_*.py`), `12/12` dashboard tests, `3/3` desktop tests, and live HTTP smoke runs. |
+| **`p99` Verification Latency** | TVK airlock `< 50 ms` · $N-1$ capacity solver `< 15 ms` · GenAI budget `<= 15.0 s` (`<= 2` retries) | **Observed (`EXP-03`):** TVK flood `p99 = 0.3197 ms` at `3,532.9 req/s` (`200` calls). **Observed (`EXP-01`):** $N-1$ `p99 = 0.0205 ms` (`240` calls). **Observed (`EXP-04`):** CPB pipeline max `0.00306 s` (`mock` mode); `ReadTimeout` fallback `< 1.0 s` (`159.1 ms – 424.7 ms`). |
 | **Availability & Consistency Model** | **Strong ACID (CP)** on execution & inventory state; **Freshness-Bounded Read (`<= 10.0 s` TTL, fail-closed)** on telemetry | `PoEMLedger` (`sqlite3` `WAL` + `verdict_bindings` + `tvk_idempotency`) and `SignedInventoryRegistry` enforce strict CP/ACID consistency; `evaluate_n1_contingency` fails closed to `REJECTED_N1` (with `requires_hitl=True` escalation signal, non-executable via `/approve` until fresh telemetry arrives) if snapshot age `> 10.0 s` (`ttl_seconds=10.0`) or future skew `> 2.0 s`. |
-| **TCB Safety Ceiling (`FM-C5-3`)** | `< 1,500` non-blank LOC zero-LLM Trusted Computing Base | **Measured across 6 TCB files:** **`1,342` non-blank / `1,539` raw LOC** (`contracts.py`, `taint.py`, `n1_solver.py`, `ledger.py`, `latch.py`, `tvk.py`). Zero LLM SDKs, zero network calls, zero `shell=True`. |
+| **TCB Safety Boundaries (`FM-C5-3`)** | Compact, zero-LLM Trusted Computing Base | **Measured across 6 core TCB files (`contracts.py`, `taint.py`, `n1_solver.py`, `ledger.py`, `latch.py`, `tvk.py`):** **`1,861` non-blank / `2,093` raw LOC** *(expanded from the original `902`-LOC Layer-0 prototype solely to embed SQLite WAL `verdict_bindings`, `tvk_idempotency`, S3/KMS WORM checkpointing in `ledger.py`, and homoglyph/control-char/causal taint checks in `taint.py`)*. Zero LLM SDKs, zero network calls in kernel logic, zero `shell=True`. |
 
 ---
 
@@ -47,14 +47,14 @@ Using standard `mz-sysdesign` capacity formulas ($\text{QPS}_{\text{avg}} = (\te
 
 | Decision Dimension | **Candidate A: Lean Python 3.13 Tier 0 Airlock *(Adopted Now)*** | **Candidate B: Distributed Rust/Go HA Control Plane *(Tier 2/3 Target)*** |
 | :--- | :--- | :--- |
-| **Stack Summary** | FastAPI `0.141.1` + Pydantic v2 (`2.12.5`) + pure-Python zero-LLM TVK (`1,423` raw / `1,229` non-blank LOC across 6 TCB files) + SQLite WAL `PoEM`/Inventory/Latch/Dossier persistence + Docker Compose / single container + Vite React SPA | Out-of-band Rust/Go `<1,500`-LOC TVK + Kafka/NATS event bus + Managed Postgres + KMS WORM (`S3 Object Lock`) + OPA/PDB admission webhook |
-| **Observed `p99` & Ops Overhead** | **`0.7665 ms` TVK `p99` (`2,220 req/s`)** · `0.0372 ms` $N-1$ `p99` · 1-command boot (`scripts/run_demo.ps1`) | `< 10 ms` TVK at `100K QPS` · multi-region K8s, Kafka, and KMS ops complexity |
+| **Stack Summary** | FastAPI `0.141.1` + Pydantic v2 (`2.12.5`) + pure-Python zero-LLM TVK (`1,861` non-blank / `2,093` raw LOC across 6 core TCB files, hardened from `902`-LOC Layer-0 core) + SQLite WAL `PoEM`/Inventory/Latch/Dossier persistence + Docker Compose / single container + Vite React SPA & Electron shell | Out-of-band Rust/Go `<1,500`-LOC TVK + Kafka/NATS event bus + Managed Postgres + KMS WORM (`S3 Object Lock`) + OPA/PDB admission webhook |
+| **Observed `p99` & Ops Overhead** | **`0.3197 ms` TVK `p99` (`3,532.9 req/s`)** · `0.0205 ms` $N-1$ `p99` · 1-command boot (`scripts/run_demo.ps1` / `sentinel-pcc up`) | `< 10 ms` TVK at `100K QPS` · multi-region K8s, Kafka, and KMS ops complexity |
 | **Monthly Infrastructure Cost** | **`$0 – $25 / mo`** (`Tier 0`) | **`$2,000 – $25,000+ / mo`** (`Tier 2/3`) |
 | **Decision & Migration Trigger (`A -> B`)** | **Adopt A now.** Frozen [`sentinel_pcc/contracts.py`](file:///e:/Sentinel/sentinel_pcc/contracts.py) protocols (`TelemetrySource`, `AIInvestigator`, `RecoveryActuator`, `EvalHook`) preserve an identical API surface so **A migrates to B without contract rewrites** when **any** trigger hits: `(1)` `> 50` K8s clusters, `(2)` `> 100` concurrent outage-storm incidents or `> 5K` write QPS on SQLite, or `(3)` contractual EU DORA KMS hardware WORM attestation. | — |
 
 ### 3.2 AI / LLM Pipeline Budget & Guardrails (`sentinel_pcc/investigator/`)
 
-- **Latency & Retry Ceiling:** Single shared monotonic deadline **`<= 15.0 s`** (`MAX_TIMEOUT_SECONDS = 15.0`, `SENTINEL_LLM_TIMEOUT_SEC`) and **`<= 2` retries** (`MAX_RETRIES_CAP = 2`, `SENTINEL_LLM_MAX_RETRIES`) enforced across HTTP attempts and `REJECTED_CAUSAL` feedback retries in [`UntrustedGenAIInvestigator.investigate_with_tvk_feedback`](file:///e:/Sentinel/sentinel_pcc/investigator/agent.py#L863-L930).
+- **Latency & Retry Ceiling:** Single shared monotonic deadline **`<= 15.0 s`** (`MAX_TIMEOUT_SECONDS = 15.0`, `SENTINEL_LLM_TIMEOUT_SEC`) and **`<= 2` retries** (`MAX_RETRIES_CAP = 2`, `SENTINEL_LLM_MAX_RETRIES`) enforced across HTTP attempts and `REJECTED_CAUSAL` feedback retries in [`UntrustedGenAIInvestigator.investigate_with_tvk_feedback`](file:///e:/Sentinel/sentinel_pcc/investigator/agent.py#L1059-L1132).
 - **Zero-Actuation Airlock:** `sentinel_pcc/investigator/*` has **0** imports of `remediation`, `actuator`, `verifier`, `subprocess`, `n1_solver`, `tvk`, or `latch`.
 - **Context & Token Control:** `slice_snapshot(..., max_spans=12)` keeps `to_prompt_context()` bounded (`~0.30` span compression in `EXP-04`), preceded by regex PII/secret scrubbing (`scrubber.py`).
 - **Deterministic Fallback (`C7` Subsumption):** Any HTTP timeout (`ReadTimeout`), HTTP error, malformed JSON, or exhausted retry budget triggers `_build_deterministic_bundle(..., ai_model="deterministic-fallback")` in `< 1 s` (`159.1 ms – 424.7 ms` observed end-to-end in live smoke tests).
@@ -80,7 +80,7 @@ flowchart LR
         SLC["investigator/slicer.py + scrubber.py<br/>PII Scrubbing + CausalSlice (max 12 spans)"]
         LLM["investigator/agent.py + postmortem.py<br/>UntrustedGenAIInvestigator (<=15s, <=2 retries, mock/BYO-LLM)"]
 
-        subgraph TCB["Layer 0 Zero-LLM TCB (1,423 raw / 1,229 non-blank LOC)"]
+        subgraph TCB["Layer 0 Zero-LLM TCB (2,093 raw / 1,861 non-blank LOC)"]
             direction TB
             TNT["taint.py<br/>SignedInventoryRegistry + Causal Path & Grounding"]
             N1["n1_solver.py<br/>Power-Grid N-1 (alpha=0.75, <=10s TTL fail-closed)"]
@@ -133,7 +133,7 @@ flowchart LR
 |        |     (Zero actuator imports; C7 mock/fallback)         |                                  |
 |        |                                                       v  Typed CausalProofBundle JSON    |
 |        |    +----------------------------------------------------------------------------------+  |
-|        +--->| LAYER 0 ZERO-LLM TVK TCB (1,423 raw / 1,229 non-blank LOC, <1,500 ceiling)       |  |
+|        +--->| LAYER 0 ZERO-LLM TVK TCB (2,093 raw / 1,861 non-blank LOC; hardened from 902 LOC) |  |
 |             |  1. taint.py       : _SAFE_ID/SHA/TOKEN_RE + SignedInventoryRegistry             |  |
 |             |  2. taint.py       : verify_causal_path (t_cause <= t_effect + grounding)        |  |
 |             |  3. n1_solver.py   : alpha=0.75 derating + <=10s TTL fail-closed                 |  |

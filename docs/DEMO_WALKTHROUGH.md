@@ -7,7 +7,7 @@
 
 ## 1. Prerequisites & Environment Hygiene
 
-1. **Runtime Verified on Host:** Python `3.13.7` (requires `>=3.11`), packages from [`pyproject.toml`](file:///e:/Sentinel/pyproject.toml) (`fastapi`, `uvicorn`, `httpx`, `pydantic`, `prometheus-client`, `pyyaml`, `pytest`).
+1. **Runtime Verified on Host:** Python `3.11.9` (requires `>=3.11`), packages from [`pyproject.toml`](file:///e:/Sentinel/pyproject.toml) (`fastapi`, `uvicorn`, `httpx`, `pydantic`, `pyyaml`, `pytest`; `prometheus-client` optional with built-in parser fallback).
 2. **Pre-Built Frontend Bundle:** [`dashboard/dist/`](file:///e:/Sentinel/dashboard/dist/index.html) is built and served directly at `http://127.0.0.1:8000/` via [`sentinel_pcc/ui_routes.py`](file:///e:/Sentinel/sentinel_pcc/ui_routes.py). *(Optional rebuild: `cd dashboard; npm ci; npm run build`.)*
 3. **Default Sandbox Auth & Offline Mode (`.env.example`):**
    - `SENTINEL_LLM_PROVIDER=mock` runs deterministic `CausalProofBundle` synthesis with **zero external API keys**.
@@ -58,7 +58,7 @@ Wait for `=== Sentinel-PCC Live Stack Ready ===`:
 - **Control Plane Health:** `http://127.0.0.1:8000/health`
 - **Out-of-Band Target Sandbox:** `http://127.0.0.1:8010/health`
 
-In the Dashboard UI (`HeaderBar`), enter `dev-control-plane-token` in the Control Plane token field (or pass `-Headers @{ "X-Control-Plane-Token" = "dev-control-plane-token" }` in PowerShell / `-H "X-Control-Plane-Token: dev-control-plane-token"` in `curl`).
+In the Dashboard UI (`HeaderBar` token input -> **Apply**), enter `dev-control-plane-token` in the Control Plane token field (or pass `-Headers @{ "X-Control-Plane-Token" = "dev-control-plane-token" }` in PowerShell / `-H "X-Control-Plane-Token: dev-control-plane-token"` in `curl`).
 
 ### Step 1: Verify Baseline Health & Token Protection
 ```powershell
@@ -146,8 +146,8 @@ python -m sandbox.fault_injector --scenario oom_leak --base-url http://127.0.0.1
 
 | Verification Suite | Command | Observed Post-Wave-2 Result |
 | :--- | :--- | :--- |
-| **Full Unit, Integration & Security Regression Suite** | `python -m pytest tests/ -v -p no:cacheprovider` | **`47 passed in 9.02s`** (`test_base_solution.py`: `7`, `test_telemetry_sandbox.py`: `7`, `test_investigator_cpb.py`: `16`, `test_remediation_guard.py`: `9`, `test_e2e_demo.py`: `8`) |
-| **Quantitative Validation Gauntlet (`EXP-01..04`)** | `python experiments/run_all.py` | **Exit `0`** — `EXP-01` (`100%` cascade block, `0.0372 ms` `p99`), `EXP-02` (`$0.05636` COGS, `94.29%` latch cut, `100%` DORA), `EXP-03` (`0.0%` ASR `0/35`, `0.7665 ms` `p99`), `EXP-04` (`100%` CPB `40/40`, `0%` unsafe) |
+| **Full Unit, Integration & Security Regression Suite** | `python -m pytest -q -p no:cacheprovider` | **`124 passed`** across `14` test modules in `tests/test_*.py` (`test_base_solution.py`, `test_telemetry_sandbox.py`, `test_investigator_cpb.py`, `test_remediation_guard.py`, `test_e2e_demo.py`, `test_edge_cases_worst_case.py`, `test_system_design_hardening.py`, `test_antifragile_resilience.py`, `test_usp_features.py`, `test_plug_and_play_sdk.py`, `test_developer_tool_dx.py`, `test_aws_deployment_config.py`, `test_threat_hardening_10of10.py`, `test_security_edge_10of10.py`) |
+| **Quantitative Validation Gauntlet (`EXP-01..04`)** | `python experiments/run_all.py` | **Exit `0`** — `EXP-01` (`100%` cascade block, `1/30 = 3.33%` false block, `0.0205 ms` `p99`), `EXP-02` (`$0.05636` COGS, `94.29%` latch cut, `100%` DORA), `EXP-03` (`0.0%` ASR `0/35`, `0.3197 ms` `p99`), `EXP-04` (`100%` CPB `40/40`, `0%` unsafe) |
 
 ---
 
@@ -155,5 +155,5 @@ python -m sandbox.fault_injector --scenario oom_leak --base-url http://127.0.0.1
 
 Use this fallback sequence if conference Wi-Fi, cloud deployments, or external LLM keys fail mid-presentation:
 1. **Zero-Network Control Plane:** Run `scripts/run_demo.ps1 -SmokeTest` locally (`SENTINEL_LLM_PROVIDER=mock`, `:memory:` SQLite, `127.0.0.1` loopback)—completes Scenarios 1–5 live in **`< 7 s`** with zero internet access.
-2. **Browser Offline Preview Simulator:** If the FastAPI backend is stopped while viewing the dashboard bundle (`dashboard/dist/`), [`dashboard/src/App.tsx`](file:///e:/Sentinel/dashboard/src/App.tsx#L112-L119) and [`dashboard/src/mockData.ts`](file:///e:/Sentinel/dashboard/src/mockData.ts) automatically activate **Offline Preview mode** so all 6 fault scenarios, 3-Line HITL approval/veto, and PoEM chain views remain interactive on stage.
+2. **Unreachable / Auth-Gated Fail-Closed States:** If the FastAPI backend is stopped while viewing the dashboard bundle (`dashboard/dist/`), [`dashboard/src/App.tsx`](file:///e:/Sentinel/dashboard/src/App.tsx) surfaces an explicit **`Control plane unreachable` / `Offline`** warning banner rather than silently simulating mutations, and pauses background polling with an **`Auth Required`** / **Enter Token** prompt when HTTP `401`/`403` is returned. Local deterministic demo playback remains available offline via `SENTINEL_LLM_PROVIDER=mock` (or `deterministic`) against the local `uvicorn` stack.
 3. **Pre-Stage Artifacts:** Keep `python experiments/run_all.py` output and a local screen recording of `scripts/run_demo.ps1` + browser dashboard at `125%` zoom ready in Appendix `A6` ([PITCH_BLUEPRINT.md](file:///e:/Sentinel/docs/PITCH_BLUEPRINT.md)).

@@ -9,18 +9,18 @@
 
 | Component | `pyproject.toml` Spec | Verified Installed Version | License | Role in Sentinel-PCC |
 | :--- | :--- | :---: | :---: | :--- |
-| **Python** | `>=3.11` | `3.13.7` | `PSF-2.0` | Core runtime + stdlib (`sqlite3`, `hmac`, `hashlib`, `re`, `collections`, `threading`) inside Layer 0 TCB |
+| **Python** | `>=3.11` | `3.11.9` | `PSF-2.0` | Core runtime + stdlib (`sqlite3`, `hmac`, `hashlib`, `re`, `collections`, `threading`) inside Layer 0 TCB |
 | **FastAPI** | `>=0.115.0` | `0.141.1` | `MIT` | Control Plane REST API (`sentinel_pcc/app.py`, `wiring.py`, `ui_routes.py`) & Sandbox (`sandbox/target_app.py`) |
 | **Pydantic** | `>=2.8.0` | `2.12.5` | `MIT` | Frozen typed contracts (`contracts.py`) and strict JSON validation (`CausalProofBundle`, `VerificationVerdict`) |
 | **pydantic-settings** | `>=2.4.0` | `2.14.2` | `MIT` | Environment configuration schema support |
 | **Uvicorn** | `>=0.30.0` | `0.40.0` | `BSD-3-Clause` | ASGI HTTP server for Control Plane (`:8000`) and Target Sandbox (`:8010`) |
 | **HTTPX** | `>=0.27.0` | `0.28.1` | `BSD-3-Clause` | Swappable LLM client (`agent.py`), HTTP sandbox collector/actuator (`collector.py`, `actuator.py`), & tests |
-| **prometheus-client** | `>=0.20.0` | `0.26.0` | `Apache-2.0 AND BSD-2-Clause` | Prometheus `/metrics` exposition (`target_app.py`) & text parser (`collector.py`) |
-| **PyYAML** | `>=6.0.0` | `6.0.3` | `MIT` | Declarative Symptom EOP loader (`eop_loader.py`, `eops/starter_eops.yaml`) |
-| **Starlette** | *(FastAPI dep)* | `1.10.0` | `BSD-3-Clause` | Underlying ASGI routing, headers, and static `FileResponse` |
-| **AnyIO** | *(FastAPI/HTTPX dep)* | `4.16.0` | `MIT` | Async concurrency primitives |
-| **pytest** *(dev)* | `>=8.0.0` | `9.2.0` | `MIT` | Automated unit, integration, security regression, and E2E test suite (`47` tests) |
-| **pytest-asyncio** *(dev)* | `>=0.24.0` | `1.4.1.post1` | `Apache-2.0` | Async pytest fixture loop execution |
+| **prometheus-client** | `>=0.20.0` *(optional)* | *(pure-Python parser fallback active)* | `Apache-2.0 AND BSD-2-Clause` | Prometheus `/metrics` exposition (`target_app.py`) & text parser (`collector.py`) |
+| **PyYAML** | `>=6.0.0` | `6.0.1` | `MIT` | Declarative Symptom EOP loader (`eop_loader.py`, `eops/starter_eops.yaml`) |
+| **Starlette** | *(FastAPI dep)* | `1.9.0` | `BSD-3-Clause` | Underlying ASGI routing, headers, and static `FileResponse` |
+| **AnyIO** | *(FastAPI/HTTPX dep)* | `4.15.1` | `MIT` | Async concurrency primitives |
+| **pytest** *(dev)* | `>=8.0.0` | `9.2.0` | `MIT` | Automated unit, integration, security regression, and E2E test suite (`124` tests) |
+| **pytest-asyncio** *(dev)* | `>=0.24.0` | `1.4.1` | `Apache-2.0` | Async pytest fixture loop execution |
 | **pluggy** *(dev)* | *(pytest dep)* | `1.7.0` | `MIT` | Pytest plugin hook architecture |
 
 ---
@@ -58,17 +58,18 @@
 ## 4. Generative AI Models, External APIs & Development Tools
 
 ### 4.1 Runtime Inference Providers (`sentinel_pcc/investigator/agent.py`)
-By default (`SENTINEL_LLM_PROVIDER=mock`), Sentinel-PCC executes **zero external LLM API calls** using the local deterministic `mock-investigator-v1` analyzer. Operators opting into live external inference may configure:
+By default (`SENTINEL_LLM_PROVIDER=mock`), Sentinel-PCC executes **zero external LLM API calls** using the local analyzer (`deterministic` aliases the zero-network analyzer explicitly). Operators opting into live external inference may configure:
 
 | Provider Key | Default Model Identifier | External API Endpoint | Governance & Data Controls |
 | :--- | :--- | :--- | :--- |
 | **`mock`** *(default)* | `mock-investigator-v1` | None (in-process) | Zero cost, zero external data egress |
+| **`deterministic`** | `deterministic-investigator-v1` | None (in-process) | Offline deterministic analyzer, zero external data egress |
 | **`openai`** / **`openai_compat`** | `gpt-4o-mini` | `https://api.openai.com/v1/chat/completions` *(or custom VPC `vLLM` base URL)* | Outbound PII/secret scrubbing (`scrubber.py`), `<=15.0s` timeout, `<=2` retries, zero actuation access |
 | **`gemini`** | `gemini-2.5-flash` | `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` | Same scrubber, deadline, and zero-LLM TVK verification |
 | **`anthropic`** | `claude-3-5-sonnet-latest` | `https://api.anthropic.com/v1/messages` | Same scrubber, deadline, and zero-LLM TVK verification |
 
 ### 4.2 AI Development Tools Disclosure (`PROJECT SENTINEL.pdf §7`)
-Per [PROJECT SENTINEL.pdf §7](file:///e:/Sentinel/PROJECT%20SENTINEL.pdf) (*"Use of AI development tools is permitted, subject to applicable event guidelines"*), AI coding and research assistants were used during ideation, scaffolding, multi-wave verification, and documentation synthesis. All code logic, cryptographic chains, security controls, tests (`47/47`), and quantitative benchmarks (`EXP-01..04`) were executed and verified directly in this workspace.
+Per [PROJECT SENTINEL.pdf §7](file:///e:/Sentinel/PROJECT%20SENTINEL.pdf) (*"Use of AI development tools is permitted, subject to applicable event guidelines"*), AI coding and research assistants were used during ideation, scaffolding, multi-wave verification, and documentation synthesis. All code logic, cryptographic chains, security controls, tests (`124/124` pytest + `12/12` UI + `3/3` desktop), and quantitative benchmarks (`EXP-01..04`) were executed and verified directly in this workspace.
 
 ---
 

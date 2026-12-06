@@ -6,11 +6,11 @@
 
 ## 1. Prerequisites & Automated Test Suite
 
-- **Runtime:** Python `>= 3.11` (`3.13.7` verified locally) with `pyproject.toml` dependencies installed (`fastapi`, `uvicorn`, `httpx`, `pydantic`, `prometheus-client`, `pyyaml`, `pytest`).
+- **Runtime:** Python `>= 3.11` (`3.11.9` verified locally) with `pyproject.toml` dependencies installed (`fastapi`, `uvicorn`, `httpx`, `pydantic`, `pyyaml`, `pytest`; `prometheus-client` optional with built-in parser fallback).
 - **Pre-built UI Bundle:** [`dashboard/dist/index.html`](../../../dashboard/dist/index.html) is served at `/` by [`sentinel_pcc/ui_routes.py`](../../../sentinel_pcc/ui_routes.py). Rebuild after any `dashboard/src/` edit via `npm --prefix dashboard run build`.
 
 ```powershell
-# Run full unit, integration, security & E2E test suite (expects 47 passed)
+# Run full unit, integration, security & E2E test suite (expects 124 passed)
 python -m pytest -q
 
 # Run full quantitative benchmark gauntlet (EXP-01..04)

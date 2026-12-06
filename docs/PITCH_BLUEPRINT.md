@@ -40,7 +40,7 @@
 - **Layout:** `Hero Hook` · **Duration:** `0:15` (Sprint) / `0:30` (Expo)
 - **On-Slide Copy (`26` words):**
   - **Proof-Carrying Autonomous Operations & $N-1$ Airlock** (`TRIVORA 2026`).
-  - Untrusted GenAI proposes; a **`1,049`-LOC zero-LLM kernel** proves safety before any cluster mutation executes.
+  - Untrusted GenAI proposes; a **`1,861`-LOC zero-LLM kernel** (`902`-LOC Layer-0 core) proves safety before any cluster mutation executes.
   - Visual: 3-Line Proof Card preview + QR code.
 - **Speaker Cue:**
   ```text
@@ -112,12 +112,12 @@
   ```text
   [Slide 5 | Duration: 55s-2m]
   Spoken Hook: "One click triggers live out-of-band telemetry, N-1 cascade blocking, 3-Line HITL approval with auto-rollback, and AI Oops rejection."
-  Transition Cue: "Now let's look inside the 1,049-line kernel enforcing every guarantee." -> Advance to Slide 6.
+  Transition Cue: "Now let's look inside the 1,861-line kernel enforcing every guarantee." -> Advance to Slide 6.
   ```
 
 ---
 
-### Slide 6 `[SPRINT #5]` — **A `1,049`-LOC Zero-LLM Kernel Guards Every Mutation**
+### Slide 6 `[SPRINT #5]` — **A `1,861`-LOC Zero-LLM Kernel Guards Every Mutation**
 - **Layout:** `Clean Architecture Flow` (`6` nodes `<= 7` max, `>= 14 pt`) · **Duration:** `0:25` (Sprint) / `0:50` (Expo)
 - **On-Slide Copy (`31` words + 6-Node Flow):**
   `1. Telemetry (<=10s TTL)` $\rightarrow$ `2. PII Scrubber + Slice` $\rightarrow$ `3. GenAI CPB (<=15s)` $\rightarrow$ `4. Zero-LLM TVK (<1ms p99)` $\rightarrow$ `5. Dry-Run + EOP/HITL` $\rightarrow$ `6. PoEM HMAC + 30s Rollback`
@@ -125,7 +125,7 @@
 - **Speaker Cue:**
   ```text
   [Slide 6 | Duration: 25-50s]
-  Spoken Hook: "Our entire Trusted Computing Base is 1,049 non-blank lines of pure Python—zero LLM SDKs, zero network calls, zero shell=True."
+  Spoken Hook: "Our entire Trusted Computing Base is 1,861 non-blank lines of pure Python (including the 902-LOC Layer-0 core)—zero LLM SDKs, zero network calls, zero shell=True."
   Transition Cue: "Here is what happened when we attacked and benchmarked that kernel." -> Advance to Slide 7.
   ```
 
@@ -185,7 +185,7 @@
 ### Slide 10 `[SPRINT #7]` — **Runs Today (`Tier 0`); Scales Without Rewrites**
 - **Layout:** `Hero Hook / Closing CTA` · **Duration:** `0:10` (Sprint) / `0:15` (Expo)
 - **On-Slide Copy (`25` words):**
-  - **Built Now (`Tier 0`):** FastAPI TVK + Sandbox + React Console (`$0–$25/mo`, `47/47` tests).
+  - **Built Now (`Tier 0`):** FastAPI TVK + Sandbox + React Console (`$0–$25/mo`, `124/124` pytest + `12/12` UI + `3/3` desktop tests).
   - **Next (`EXP-05`):** `N=10` Shadow pilot $\rightarrow$ **Tier 2/3** Rust/Go + KMS WORM.
   - Visual: `DEMO_WALKTHROUGH.md` QR code.
 - **Speaker Cue:**
@@ -201,9 +201,9 @@
 
 | Appendix ID | Slide Title | Exact Grounded Content to Display on Q&A Trigger | Trigger Question |
 | :---: | :--- | :--- | :--- |
-| **`A1`** | **Full Backend Architecture & 6-File TCB** | Exact 6-file TCB breakdown (`1,236` raw / `1,049` non-blank LOC: `contracts.py`, `taint.py`, `n1_solver.py`, `ledger.py`, `latch.py`, `tvk.py`), `wiring.py` orchestration, SQLite WAL `verdict_bindings`, and out-of-band `sandbox/target_app.py` (`X-Sandbox-Token`). | *"Walk me through your backend & airlock isolation."* |
+| **`A1`** | **Full Backend Architecture & 6-File TCB** | Exact 6-file TCB breakdown (`2,093` raw / `1,861` non-blank LOC, `902`-LOC Layer-0 core: `contracts.py`, `taint.py`, `n1_solver.py`, `ledger.py`, `latch.py`, `tvk.py`), `wiring.py` orchestration, SQLite WAL `verdict_bindings`, and out-of-band `sandbox/target_app.py` (`X-Sandbox-Token`). | *"Walk me through your backend & airlock isolation."* |
 | **`A2`** | **Capacity & Scale Path (`Tier 0 -> Tier 3`)** | Tier 0 (`<20 QPS`, `$0–$25/mo`) vs. Tier 1 (`Redis + Postgres`, `$50–$800/mo`) vs. Tier 2/3 (`Rust/Go TVK + Kafka + KMS WORM`, `$2K–$25K+/mo`), `ADR-001` migration triggers, and [Stripe `Idempotency-Key`](https://stripe.com/blog/idempotency). | *"What happens if 100 clusters hit an outage storm?"* |
-| **`A3`** | **Benchmark Scorecard & Timeout Fallback** | Full `EXP-01..04` scorecard (`N-1 p99 = 0.0372 ms`, `TVK p99 = 0.7665 ms @ 2,220 req/s`, `100%` CPB vs `47.5% C7` / `42.5% Raw`), plus Scenario 5 `ReadTimeout` deterministic fallback (`159.1–424.7 ms`). | *"How did you verify latency, accuracy, and LLM outages?"* |
+| **`A3`** | **Benchmark Scorecard & Timeout Fallback** | Full `EXP-01..04` scorecard (`N-1 p99 = 0.0205 ms`, `TVK p99 = 0.3197 ms @ 3,532.9 req/s`, `100%` CPB vs `47.5% C7` / `42.5% Raw`), plus Scenario 5 `ReadTimeout` deterministic fallback. | *"How did you verify latency, accuracy, and LLM outages?"* |
 | **`A4`** | **Unit Economics & Storm COGS Sensitivity** | `EXP-02` table across `GPT-4o-mini` (`$0.00913`), `Gemini 2.5 Flash` (`$0.01485`), `Dossier Blended` (`$0.05636` / `$0.09040` ceiling), `Claude 3.5 Sonnet` (`$0.08204`), plus `94.29%` (`545/578`) Erlang latch reduction. | *"Won't LLM retries explode your COGS in a major incident?"* |
 | **`A5`** | **Security, Wave 2 Audit & EU DORA Mapping** | `X-Control-Plane-Token` (`401`), `SENTINEL_ENV=prod` (`/demo/* -> 403`), `verdict_bindings` single-use lock, `scrubber.py` PII redaction, Wave 2 SecOps audit (`0` Critical, `0` High, `4` Medium / `2` Low defense-in-depth notes), and [EU DORA 2022/2554](https://eur-lex.europa.eu/legal-content/en/TXT/?uri=CELEX:32022R2554) / [NIST AI RMF](https://www.nist.gov/itl/ai-risk-management-framework). | *"How do you stop prompt injection and satisfy regulators?"* |
-| **`A6`** | **Offline Demo Backup (`Zero-Wi-Fi Fallback`)** | Pre-staged `scripts/run_demo.ps1 -SmokeTest` terminal capture (`5.67 s`, `chain_valid=True`), `SENTINEL_LLM_PROVIDER=mock` offline mode, built-in Dashboard Offline Preview (`dashboard/src/mockData.ts`), and 1080p step screenshots. | *Expo Wi-Fi drops or live API keys rate-limit mid-demo!* |
+| **`A6`** | **Offline Demo Backup (`Zero-Wi-Fi Fallback`)** | Pre-staged `scripts/run_demo.ps1 -SmokeTest` terminal capture (`chain_valid=True`), `SENTINEL_LLM_PROVIDER=mock` / `deterministic` offline mode, built React dashboard (`dashboard/dist/`) + Electron wrapper, and step screenshots. | *Expo Wi-Fi drops or live API keys rate-limit mid-demo!* |

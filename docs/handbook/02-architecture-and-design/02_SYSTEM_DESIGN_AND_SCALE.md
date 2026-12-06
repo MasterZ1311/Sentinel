@@ -8,7 +8,7 @@
 
 | Dimension | **Tier 0: Built Now (`e:\Sentinel`)** | **Tier 1: Shadow Design Partner** | **Tier 2/3: Enterprise EU DORA HA** |
 | :--- | :--- | :--- | :--- |
-| **Workload** | `1` sandbox cluster (`4` nodes), `< 20` peak QPS *(TVK tested to `2,220 req/s`, `p99 = 0.7665 ms`)* | `3–5` K8s clusters, `20–2,000` peak QPS | `50+` clusters, `2K–100K+` peak QPS across multi-AZ regions |
+| **Workload** | `1` sandbox cluster (`4` nodes), `< 20` peak QPS *(TVK tested to `3,532.9 req/s`, `p99 = 0.3197 ms`)* | `3–5` K8s clusters, `20–2,000` peak QPS | `50+` clusters, `2K–100K+` peak QPS across multi-AZ regions |
 | **Consistency Model** | **Strong ACID (CP)** on `PoEMLedger`, `verdict_bindings`, & `SignedInventoryRegistry`; **Stateless `<=10s` TTL fail-closed reads** on telemetry | Managed Postgres + Redis dedup/idempotency/latch | Multi-AZ Raft/Postgres + KMS WORM `PoEM` archive + Redis Cluster |
 | **Ledger Storage / Yr** | `~146 MB/yr` (`SQLite WAL` on `/data`) | `~21.9 GB/yr` (Managed Postgres + replicas) | `~2.19 TB/yr` (Partitioned Postgres + S3 Object Lock WORM) |
 | **LLM COGS (`EXP-02`)** | `\$0.00/run` (`mock`) or `\$0.00913–\$0.05636/run` blended (`94.29%` OOM cut at `\$0.00`) | `\$0.05636/run` expected (`\$0.09040` ceiling) | VPC `vLLM` / BYO-LLM with token-bucket storm caps |
@@ -29,7 +29,7 @@
 
 ## 3. Architecture Decision Record (`ADR-001`)
 
-- **Chosen Now (`Candidate A`):** Lean Python Airlock — FastAPI + Pydantic v2 + pure-Python zero-LLM 6-file TVK (`1,423` raw / `1,229` non-blank LOC) + SQLite WAL `PoEM`/Inventory/Latch/Dossier store + built Vite React SPA. Delivers **`0.7665 ms` TVK `p99`** and **`0.0372 ms` $N-1$ `p99`** with 1-command deploy at **`\$0–\$25/mo`**.
+- **Chosen Now (`Candidate A`):** Lean Python Airlock — FastAPI + Pydantic v2 + pure-Python zero-LLM 6-file TVK (`2,093` raw / `1,861` non-blank LOC, including `902`-LOC Layer-0 core) + SQLite WAL `PoEM`/Inventory/Latch/Dossier store + built Vite React SPA. Delivers **`0.3197 ms` TVK `p99`** and **`0.0205 ms` $N-1$ `p99`** with 1-command deploy at **`\$0–\$25/mo`**.
 - **Deferred (`Candidate B`):** Distributed Rust/Go `<1,500`-LOC TVK + Kafka/NATS + Managed Postgres + KMS WORM (`\$2K–\$25K+/mo`).
 - **Migration Triggers (`A -> B`) without Protocol Rewrites:** Because [`sentinel_pcc/contracts.py`](../../../sentinel_pcc/contracts.py) freezes `TelemetrySource`, `AIInvestigator`, `RecoveryActuator`, and `EvalHook`, migrate when hitting any of: `(1)` `> 50` K8s clusters, `(2)` `> 100` concurrent storm incidents / `> 5K` write QPS saturating single-writer SQLite (`Recreate` deploy strategy), or `(3)` contractual KMS hardware WORM attestation.
 
@@ -43,4 +43,4 @@
 > - `sentinel_pcc/investigator/` (Layer 2 scrubber, slicer, BYO-LLM agent, postmortem)
 > - `sentinel_pcc/remediation/` (Layer 3 YAML EOP loader, actuator, 30s hold verifier, EU DORA hook)
 > - `sentinel_pcc/wiring.py` & `ui_routes.py` (Orchestrator + SPA mount)
-> - `sandbox/`, `dashboard/`, `experiments/`, `deploy/`, `eops/`, and `docs/` (`47/47` tests green).
+> - `sandbox/`, `dashboard/`, `desktop/`, `launchers/`, `experiments/`, `deploy/`, `eops/`, and `docs/` (`124/124` pytest + `12/12` UI + `3/3` desktop tests green).

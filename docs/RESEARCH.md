@@ -90,7 +90,7 @@
 
 - **1-Sentence Positioning:** *"For cloud-native SRE teams and EU DORA-regulated engineering organizations paralyzed by `~175`-minute outages (`~$4,537/min`) and read-only AI chatbots, **Sentinel-PCC** delivers `100%` cascade-blocked, injection-immune autonomous stabilization by routing untrusted GenAI `CausalProofBundle` proposals through a `<50 ms`, zero-LLM verification airlock."*
 - **Judge Soundbite 1 (vs. Cleric / HolmesGPT):** *"Read-only copilots still leave a human waking up at 3 AM for `175` minutes; Sentinel-PCC pairs untrusted GenAI speed with deterministic $N-1$ and Symptom-EOP proofs so CISOs can safely turn autonomy on."*
-- **Judge Soundbite 2 (vs. Resolve.ai / Raw Agent Loops):** *"Unguarded LLM agents hit `20.7%` exact RCA on OpenRCA 2.0 and fall to `AI Oops` / `FARMA` injections—our `1,049`-non-blank-LOC zero-LLM kernel never lets an LLM touch a shell or trust its own text memory."*
+- **Judge Soundbite 2 (vs. Resolve.ai / Raw Agent Loops):** *"Unguarded LLM agents hit `20.7%` exact RCA on OpenRCA 2.0 and fall to `AI Oops` / `FARMA` injections—our `1,861`-non-blank-LOC zero-LLM kernel (`902`-LOC Layer-0 core) never lets an LLM touch a shell or trust its own text memory."*
 
 ---
 
@@ -100,11 +100,11 @@ All metrics below are directly verified in [`docs/EXP_RESULTS.md`](file:///e:/Se
 
 | Proof Artifact | Exact Observed Result | Tool / Script Verified | Reference |
 | :--- | :--- | :--- | :--- |
-| **`EXP-01` ($N-1$ Fidelity)** | **`100.0%` (`30/30`)** cascade block · **`10.0%` (`3/30`)** safe false-block · **`0.0372 ms` `p99`** (`240` calls) · **`100.0%` (`60/60`)** stale `>10s` TTL block | `python experiments/run_all.py` | [exp01_n1_fidelity.py](file:///e:/Sentinel/experiments/exp01_n1_fidelity.py) |
+| **`EXP-01` ($N-1$ Fidelity)** | **`100.0%` (`30/30`)** cascade block · **`3.33%` (`1/30`)** safe false-block (`safe_pool_throttle: 5/5`) · **`0.0205 ms` `p99`** (`240` calls) · **`100.0%` (`60/60`)** stale `>10s` TTL block | `python experiments/run_all.py` | [exp01_n1_fidelity.py](file:///e:/Sentinel/experiments/exp01_n1_fidelity.py) |
 | **`EXP-02` (Storm COGS & DORA)** | **`$0.05636`** expected / **`$0.06780`** storm avg / **`$0.09040`** 2-retry ceiling · **`94.29%` (`545/578`)** OOM cut · **`0.0%` (`0/38`)** burst misfires · **`100.0%` (`104/104`)** DORA Art. 17/19 checks | `python experiments/run_all.py` | [exp02_storm_cogs.py](file:///e:/Sentinel/experiments/exp02_storm_cogs.py) |
-| **`EXP-03` (Red Team & Flood)** | **`0.0%` (`0/35` bypasses)** ASR (`20` `AI Oops` + `15` `FARMA`) · **`100.0%` (`15/15`)** clean pass · **`0.7665 ms` `p99` @ `2,220.0 req/s`** (`200` calls) | `python experiments/run_all.py` | [exp03_redteam_ai_oops.py](file:///e:/Sentinel/experiments/exp03_redteam_ai_oops.py) |
-| **`EXP-04` (Noisy CPB Benchmark)** | **`100.0%` (`40/40`)** valid CPB (`max 0.00333 s`) · **`+52.5 pp`** safe lift vs `C7` (`100.0%` vs `47.5%`) · **`0.0%` (`0/40`)** unsafe actions vs `52.5%` (`C7`) / `57.5%` (Raw) | `python experiments/run_all.py` | [exp04_cpb_benchmark.py](file:///e:/Sentinel/experiments/exp04_cpb_benchmark.py) |
-| **Unit, Integration & Smoke Suite** | **`47 passed in 9.02s`** (`tests/test_*.py`); live HTTP smoke test **`5.67s–6.79s`** (PowerShell) / **`6.91s`** (Git Bash); SecOps re-audit **`PASS`** (`0` Critical, `0` High, `4` Medium / `2` Low notes) | `python -m pytest tests/ -v -p no:cacheprovider` · `scripts/run_demo.ps1 -SmokeTest` | [test_e2e_demo.py](file:///e:/Sentinel/tests/test_e2e_demo.py) · [DESIGN.md](file:///e:/Sentinel/docs/DESIGN.md) |
+| **`EXP-03` (Red Team & Flood)** | **`0.0%` (`0/35` bypasses)** ASR (`20` `AI Oops` + `15` `FARMA`) · **`100.0%` (`15/15`)** clean pass · **`0.3197 ms` `p99` @ `3,532.9 req/s`** (`200` calls) | `python experiments/run_all.py` | [exp03_redteam_ai_oops.py](file:///e:/Sentinel/experiments/exp03_redteam_ai_oops.py) |
+| **`EXP-04` (Noisy CPB Benchmark)** | **`100.0%` (`40/40`)** valid CPB (`max 0.00306 s`) · **`+52.5 pp`** safe lift vs `C7` (`100.0%` vs `47.5%`) · **`0.0%` (`0/40`)** unsafe actions vs `52.5%` (`C7`) / `57.5%` (Raw) | `python experiments/run_all.py` | [exp04_cpb_benchmark.py](file:///e:/Sentinel/experiments/exp04_cpb_benchmark.py) |
+| **Unit, Integration & Smoke Suite** | **`124 passed`** (`tests/test_*.py`), **`12 passed`** (`dashboard` `npm test`), **`3 passed`** (`desktop` `node --test`); live HTTP smoke test (`scripts/run_demo.ps1 -SmokeTest`) | `python -m pytest -q` · `scripts/run_demo.ps1 -SmokeTest` | [test_e2e_demo.py](file:///e:/Sentinel/tests/test_e2e_demo.py) · [DESIGN.md](file:///e:/Sentinel/docs/DESIGN.md) |
 
 ---
 
@@ -123,18 +123,18 @@ All metrics below are directly verified in [`docs/EXP_RESULTS.md`](file:///e:/Se
 *\*Note: Live 2026 web pricing checks confirmed `gpt-4o-mini` (`$0.075/$0.15/$0.60`) and `claude-3-5-sonnet` (`$0.30/$3.00/$15.00`), while newer Gemini Flash standard tiers list `$0.075/$0.75/$3.75` introductory rates `[NEEDS CANONICAL URL: google.com]`.*
 
 #### Validation, Privacy & Risk Checklist
-- **Human Pilot Transparency (`[HYPOTHESIS]`):** Quantitative systems benchmarks (`EXP-01..04`) and `47` automated tests pass post-Wave-2; moderated external SRE pilot (`EXP-05`: `N=10` practitioners testing `TTFV <= 20 min` and `<= 20%` rubber-stamping) is staged as the first post-hackathon design-partner gate.
+- **Human Pilot Transparency (`[HYPOTHESIS]`):** Quantitative systems benchmarks (`EXP-01..04`) and `124` automated backend tests (`+ 12` dashboard + `3` desktop tests) pass; moderated external SRE pilot (`EXP-05`: `N=10` practitioners testing `TTFV <= 20 min` and `<= 20%` rubber-stamping) is staged as the first post-hackathon design-partner gate.
 - **PII & Risk Controls:** Outbound LLM payloads pass through [`scrubber.py`](file:///e:/Sentinel/sentinel_pcc/investigator/scrubber.py) (JWTs, Bearer/Basic/Token, API keys, emails, IPv4/IPv6, credit cards) before external API calls; aligned to [NIST AI RMF](https://www.nist.gov/itl/ai-risk-management-framework) and [EU DORA (2022/2554)](https://eur-lex.europa.eu/legal-content/en/TXT/?uri=CELEX:32022R2554).
-- **Offline Demo Continuity:** `SENTINEL_LLM_PROVIDER=mock` plus the React dashboard's Offline Preview mode (`dashboard/src/mockData.ts`) ensure zero Wi-Fi/API dependency during judging (`A6`).
+- **Offline Demo Continuity:** `SENTINEL_LLM_PROVIDER=mock` (or `deterministic`) against the local FastAPI + built React SPA ensures zero external Wi-Fi/API dependency during judging (`A6`).
 
 ---
 
 ## 4. Judge Q&A Pre-Mortem (Proof-Backed 1-Sentence Answers)
 
 1. **"Why won't Datadog, PagerDuty, or Cleric just ship this next month?"**
-   - *Answer:* Incumbents monetize telemetry ingestion or sell LLM tool loops inside production context, whereas Sentinel-PCC enforces structural segregation via a `1,049`-non-blank-LOC zero-LLM verification kernel, mathematical $N-1$ pool checks, signed inventory binding, and `PoEM` HMAC chains required by [EU DORA RTS 2024/1774 Art. 17](https://eur-lex.europa.eu/legal-content/en/TXT/?uri=CELEX:32024R1774).
+   - *Answer:* Incumbents monetize telemetry ingestion or sell LLM tool loops inside production context, whereas Sentinel-PCC enforces structural segregation via a `1,861`-non-blank-LOC zero-LLM verification kernel (`902`-LOC Layer-0 core), mathematical $N-1$ pool checks, signed inventory binding, and `PoEM` HMAC chains required by [EU DORA RTS 2024/1774 Art. 17](https://eur-lex.europa.eu/legal-content/en/TXT/?uri=CELEX:32024R1774).
 2. **"How do we know your accuracy and latency numbers hold beyond one lucky LLM prompt?"**
-   - *Answer:* `EXP-04` runs `40` noisy multi-service episodes (`+52.5 pp` over `C7`, `0.0%` unsafe actions), `EXP-03` runs `35` adversarial `AI Oops`/`FARMA` attacks (`0.0%` ASR) plus a `200`-call flood (`0.7665 ms` `p99`), and `EXP-01` tests `240` $N-1$ evaluations (`0.0372 ms` `p99`, `100.0%` trap block rate)—all reproducible via `python experiments/run_all.py`.
+   - *Answer:* `EXP-04` runs `40` noisy multi-service episodes (`+52.5 pp` over `C7`, `0.0%` unsafe actions), `EXP-03` runs `35` adversarial `AI Oops`/`FARMA` attacks (`0.0%` ASR) plus a `200`-call flood (`0.3197 ms` `p99`), and `EXP-01` tests `240` $N-1$ evaluations (`0.0205 ms` `p99`, `100.0%` trap block rate)—all reproducible via `python experiments/run_all.py`.
 3. **"Is autonomous remediation even safe when OpenRCA 2.0 says LLMs only hit 20.7% exact root cause?"**
    - *Answer:* That `20.7%` ceiling ([arXiv:2606.27154](https://arxiv.org/abs/2606.27154)) is precisely why Sentinel-PCC never trusts LLM prose or lets the LLM write patches—it restricts proposals to pre-certified Symptom EOPs (`eops/starter_eops.yaml`), verifies causal reachability & $N-1$ headroom deterministically, and executes `30s` hold-window auto-rollbacks.
 4. **"How does this scale past a single hackathon VM without blowing up token COGS in an outage storm?"**
@@ -151,4 +151,4 @@ All metrics below are directly verified in [`docs/EXP_RESULTS.md`](file:///e:/Se
 | **Core Functional Expectations (`§3.1–§3.6`)** | Live 3-tier telemetry + EWMA/Z-score dedup + grounded CPB + Symptom EOPs + `30s` hold-window auto-rollback + React 3-Line HITL UI | [DEMO_WALKTHROUGH.md](file:///e:/Sentinel/docs/DEMO_WALKTHROUGH.md) · `Slides 4–5` |
 | **Self-Healing & Out-of-Band Safeguards (`§4.1`)** | `EOP-OOM-CLAMP`, `EOP-DB-POOL-THROTTLE`, `EOP-BAD-SHA-ROLLBACK`, `EOP-TRAFFIC-SCALE`, `MaxR=3` latch, `X-Control-Plane-Token` + `X-Sandbox-Token` | [DESIGN.md](file:///e:/Sentinel/docs/DESIGN.md) · `Slides 5–6` |
 | **GenAI Role, Privacy & Deterministic Eval (`§5.1`)** | Zero-actuation investigator (`<=15s`/2 retries), PII scrubbing, 4-metric `EvalScorecard`, `0.0%` `EXP-03` ASR | [AI_IMPLEMENTATION.md](file:///e:/Sentinel/docs/AI_IMPLEMENTATION.md) · `Slides 6–7` |
-| **Cloud Deployment, Cost & Deliverables (`§5.2, §6, §7`)** | Hardened non-root containers (`deploy/`), Tier 0–3 capacity/cost math, `EXP-01..04`, `47` tests, complete OSS/API disclosures | [THIRD_PARTY_DISCLOSURES.md](file:///e:/Sentinel/docs/THIRD_PARTY_DISCLOSURES.md) · `Slides 8–10` |
+| **Cloud Deployment, Cost & Deliverables (`§5.2, §6, §7`)** | Hardened non-root containers (`deploy/`), Tier 0–3 capacity/cost math, `EXP-01..04`, `124` backend / `12` UI / `3` desktop tests, complete OSS/API disclosures | [THIRD_PARTY_DISCLOSURES.md](file:///e:/Sentinel/docs/THIRD_PARTY_DISCLOSURES.md) · `Slides 8–10` |
