@@ -128,6 +128,8 @@ def _valid_bundle(
 def test_valid_cpb_passes_all_five_tvk_gates_and_latency_budget() -> None:
     ks = build_kernel_state()
     snap = _healthy_snapshot()
+    # Warm up first-run SQLite/Pydantic path, then measure steady-state verification latency.
+    ks.tvk.verify(_valid_bundle(incident_id="inc-warmup"), snap)
     bundle = _valid_bundle()
 
     verdict = ks.tvk.verify(bundle, snap)
@@ -251,8 +253,10 @@ def test_hitl_eop_and_fastapi_idempotency_replay() -> None:
     )
 
     payload = {"bundle": hitl_bundle.model_dump(mode="json"), "snapshot": snap.model_dump(mode="json")}
-    r1 = client.post("/api/v1/verify", json=payload, headers={"Idempotency-Key": "k-123"})
-    r2 = client.post("/api/v1/verify", json=payload, headers={"Idempotency-Key": "k-123"})
+    auth_hdr = {"Idempotency-Key": "k-123", "X-Control-Plane-Token": "dev-control-plane-token"}
+    assert client.post("/api/v1/verify", json=payload).status_code == 401
+    r1 = client.post("/api/v1/verify", json=payload, headers=auth_hdr)
+    r2 = client.post("/api/v1/verify", json=payload, headers=auth_hdr)
 
     assert r1.status_code == 200
     assert r2.status_code == 200

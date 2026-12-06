@@ -47,15 +47,16 @@ def _get_free_port() -> int:
 def _wait_for_http_ok(url: str, timeout_sec: float = 10.0) -> None:
     deadline = time.monotonic() + timeout_sec
     last_err: str = "no_response"
-    while time.monotonic() < deadline:
-        try:
-            resp = httpx.get(url, timeout=0.5)
-            if resp.status_code == 200:
-                return
-            last_err = f"status={resp.status_code}"
-        except Exception as exc:
-            last_err = f"{type(exc).__name__}:{exc}"
-        time.sleep(0.05)
+    with httpx.Client(trust_env=False, timeout=0.5) as probe:
+        while time.monotonic() < deadline:
+            try:
+                resp = probe.get(url)
+                if resp.status_code == 200:
+                    return
+                last_err = f"status={resp.status_code}"
+            except Exception as exc:
+                last_err = f"{type(exc).__name__}:{exc}"
+            time.sleep(0.05)
     raise RuntimeError(f"Timed out waiting for {url} ({last_err})")
 
 
@@ -522,7 +523,7 @@ def test_e2e_scenario6b_live_uvicorn_http_sandbox_integration(
         _wait_for_http_ok(f"{base_url}/health", timeout_sec=10.0)
 
         # Direct HTTP verification of token-protected /admin/action on live uvicorn target.
-        with httpx.Client(base_url=base_url, timeout=5.0) as raw_http:
+        with httpx.Client(base_url=base_url, timeout=5.0, trust_env=False) as raw_http:
             assert (
                 raw_http.post(
                     "/admin/action",
@@ -604,6 +605,7 @@ def test_e2e_scenario6b_live_uvicorn_http_sandbox_integration(
                 f"{base_url}/admin/state",
                 headers={"X-Sandbox-Token": sandbox_token},
                 timeout=5.0,
+                trust_env=False,
             ).json()
             assert live_state["nodes"]["orders-service"]["current_git_sha"] == "bad99999"
             assert len(live_state["action_history"]) >= 3
@@ -706,14 +708,14 @@ def test_e2e_security_regression_controls(monkeypatch: pytest.MonkeyPatch) -> No
 
     # Verify idempotency-key collision detection on /api/v1/verify (409 on payload mismatch).
     verify_req = {"bundle": pending["bundle"], "snapshot": pending["snapshot"]}
-    r_v1 = client.post("/api/v1/verify", json=verify_req, headers={"Idempotency-Key": "idem-sec-01"})
+    r_v1 = client.post("/api/v1/verify", json=verify_req, headers={**_cp_headers(), "Idempotency-Key": "idem-sec-01"})
     assert r_v1.status_code == 200
     tampered_bundle = dict(pending["bundle"])
     tampered_bundle["summary"] = "tampered summary payload"
     r_v2 = client.post(
         "/api/v1/verify",
         json={"bundle": tampered_bundle, "snapshot": pending["snapshot"]},
-        headers={"Idempotency-Key": "idem-sec-01"},
+        headers={**_cp_headers(), "Idempotency-Key": "idem-sec-01"},
     )
     assert r_v2.status_code == 409
 

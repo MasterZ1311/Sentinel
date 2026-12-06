@@ -417,12 +417,13 @@ def test_explicit_hitl_token_and_live_n1_409_on_approve_hitl(
         )
         assert bad_hitl.status_code == 401
 
-        # Check domain-separated HITL secret: raw root secret fails (401), derived secret passes (200)
+        # Check domain-separated HITL secret with operator CP auth: raw root secret fails (401), derived secret passes (200)
         unseparated_tok = sign_hitl_approval(verdict_id, secret=secret, operator="sre-oncall")
         assert (
             client.post(
                 f"/api/v1/incidents/{verdict_id}/approve",
                 json={"operator": "sre-oncall", "hitl_token": unseparated_tok, "fast_hold": True},
+                headers=cp_headers,
             ).status_code
             == 401
         )
@@ -432,9 +433,18 @@ def test_explicit_hitl_token_and_live_n1_409_on_approve_hitl(
             secret=app.state.orchestrator.hmac_secret,
             operator="sre-oncall",
         )
+        # Even with a valid hitl_token, missing X-Control-Plane-Token must fail closed (401)
+        assert (
+            client.post(
+                f"/api/v1/incidents/{verdict_id}/approve",
+                json={"operator": "sre-oncall", "hitl_token": good_token, "fast_hold": True},
+            ).status_code
+            == 401
+        )
         ok_hitl = client.post(
             f"/api/v1/incidents/{verdict_id}/approve",
             json={"operator": "sre-oncall", "hitl_token": good_token, "fast_hold": True},
+            headers=cp_headers,
         )
         assert ok_hitl.status_code == 200
         assert ok_hitl.json()["execution_status"] == "executed"
@@ -919,9 +929,12 @@ def test_autonomous_monitor_heal_cooldown_hitl_and_external_verify_persistence(
         v_resp = client1.post(
             "/api/v1/verify",
             json={"bundle": ext_bundle.model_dump(mode="json"), "snapshot": clean_snap.model_dump(mode="json")},
-            headers={"Idempotency-Key": "ext-verify-k1"},
+            headers={**headers, "Idempotency-Key": "ext-verify-k1"},
         )
         assert v_resp.status_code == 200
+        state_resp = client1.get("/api/v1/state", headers=headers)
+        assert state_resp.status_code == 200
+        assert "snapshot" in state_resp.json()
         incidents_now = client1.get("/api/v1/incidents", headers=headers).json()
         assert any(i["incident_id"] == "inc-ext-verify-1" for i in incidents_now)
 
@@ -948,3 +961,83 @@ def test_autonomous_monitor_heal_cooldown_hitl_and_external_verify_persistence(
     )
     assert isinstance(ok_sub, bool)
     assert ("dry_run" in msg_sub) or ("subprocess_" in msg_sub)
+
+
+def test_egm_blocker_regressions_auth_hmac_rollback_and_idempotency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify EGM B-1, B-2, B-3, B-4, B-5 security & reliability fixes."""
+    # B-4: Empty HMAC secret or short CP token must fail closed in prod mode
+    monkeypatch.setenv("SENTINEL_ENV", "prod")
+    monkeypatch.setenv("SENTINEL_HMAC_SECRET", "")
+    monkeypatch.setenv("SENTINEL_CONTROL_PLANE_TOKEN", "short")
+    with pytest.raises(RuntimeError):
+        build_kernel_state()
+
+    monkeypatch.setenv("SENTINEL_HMAC_SECRET", "prod-strong-hmac-secret-32-bytes!!")
+    monkeypatch.setenv("SENTINEL_CONTROL_PLANE_TOKEN", "prod-strong-cp-token-16chars!!")
+    ks = build_kernel_state(ledger_path=str(tmp_path / "egm_reg.db"))
+    app = create_app(ks)
+    wire_control_plane(app, ks, hmac_secret="prod-strong-hmac-secret-32-bytes!!")
+
+    with TestClient(app) as client:
+        # M-6: In prod, reads default to requiring X-Control-Plane-Token
+        assert client.get("/api/v1/state").status_code == 401
+        assert client.post("/api/v1/verify", json={}).status_code == 401
+        # B-1: /approve must never bypass X-Control-Plane-Token via hitl_token alone
+        assert (
+            client.post(
+                "/api/v1/incidents/vrd-fake/approve",
+                json={"operator": "sre", "hitl_token": "forged"},
+            ).status_code
+            == 401
+        )
+        # Authenticated /api/v1/state succeeds
+        headers = {"X-Control-Plane-Token": "prod-strong-cp-token-16chars!!"}
+        assert client.get("/api/v1/state", headers=headers).status_code == 200
+
+    # B-2: SignedInventoryRegistry includes allowed_git_shas in HMAC signature
+    import sqlite3
+    from sentinel_pcc.taint import SignedInventoryRegistry
+
+    db_file = tmp_path / "inv_tamper.db"
+    inv = SignedInventoryRegistry("prod-strong-hmac-secret-32-bytes!!", db_path=db_file)
+    inv.register("orders-service", "service", ["a1b2c3d4"], environment="prod")
+    inv.close()
+    conn = sqlite3.connect(str(db_file))
+    conn.execute(
+        "UPDATE signed_inventory SET allowed_git_shas = ? WHERE asset_id = ?",
+        ('["evil9999"]', "orders-service"),
+    )
+    conn.commit()
+    conn.close()
+    inv_reloaded = SignedInventoryRegistry("prod-strong-hmac-secret-32-bytes!!", db_path=db_file)
+    assert inv_reloaded.get_verified("orders-service") is None
+    inv_reloaded.close()
+
+    # B-3: verify_recovery_and_guard triggers rollback if telemetry scrape raises mid-hold
+    class _FailingTelemetry:
+        def fetch_snapshot(self):
+            raise RuntimeError("scrape_timeout")
+
+    act = SandboxRecoveryActuator(
+        mode="memory",
+        hmac_secret="prod-strong-hmac-secret-32-bytes!!",
+    )
+    rb_intent = RemediationIntent(
+        target_id="orders-service",
+        eop_id="EOP-TRAFFIC-SCALE",
+        action_type=ActionType.SCALE_REPLICAS,
+        replica_delta=1,
+        pre_signed_rollback_token="rbk-scrape-fail",
+    )
+    hold_res = verify_recovery_and_guard(
+        intent=rb_intent,
+        telemetry_source=_FailingTelemetry(),  # type: ignore[arg-type]
+        actuator=act,
+        hold_window_sec=0.01,
+        incident_id="inc-scrape-fail",
+    )
+    assert hold_res.passed is False
+    assert hold_res.rollback_triggered is True
+    assert any("telemetry_scrape_error" in r for r in hold_res.failure_reasons)
