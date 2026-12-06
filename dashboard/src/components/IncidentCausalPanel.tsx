@@ -129,11 +129,14 @@ export function IncidentCausalPanel({
           {incidents.map((inc) => {
             const active = selectedIncident?.incident_id === inc.incident_id;
             const meta = getVerdictMeta(inc.verdict.status);
+            const timeLabel = formatUtcTime(inc.created_at);
+            const shortId = inc.incident_id.replace(/^inc-/, "").slice(0, 8);
             return (
               <button
                 key={inc.incident_id}
                 type="button"
                 aria-pressed={active}
+                title={`${inc.incident_id} (${inc.scenario})`}
                 onClick={() => onSelectIncident(inc.incident_id)}
                 className={`flex min-h-[36px] shrink-0 items-center gap-2 rounded border px-2.5 py-1.5 text-left transition-colors duration-150 ${
                   active
@@ -142,6 +145,9 @@ export function IncidentCausalPanel({
                 }`}
               >
                 <span className="text-xs font-medium text-white">{inc.scenario}</span>
+                <span className="font-mono text-[10px] tabular-nums text-[#94A3B8]">
+                  #{shortId}{timeLabel !== "--:--:--" ? ` · ${timeLabel}` : ""}
+                </span>
                 <span
                   title={meta.label}
                   className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}

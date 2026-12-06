@@ -5,30 +5,48 @@ import {
   Copy,
   Flame,
   KeyRound,
+  Loader2,
   RotateCcw,
   ShieldCheck,
   Zap,
 } from "lucide-react";
-import type { DeveloperDiagnosticsState } from "../types";
+import type {
+  ChaosAttackType,
+  ChaosExperimentSpec,
+  DeveloperDiagnosticsState,
+  ServiceNode,
+} from "../types";
 import { safeFixed, shortHash } from "../utils";
 
 interface SloResiliencePanelProps {
   diagnostics: DeveloperDiagnosticsState;
+  nodes?: ServiceNode[];
   isLive: boolean;
   onResetBreakers?: () => void;
   isResettingBreakers?: boolean;
+  onRunChaos?: (spec: ChaosExperimentSpec) => void;
+  isRunningChaos?: boolean;
 }
 
 export function SloResiliencePanel({
   diagnostics,
+  nodes = [],
   isLive,
   onResetBreakers,
   isResettingBreakers = false,
+  onRunChaos,
+  isRunningChaos = false,
 }: SloResiliencePanelProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [chaosTarget, setChaosTarget] = useState<string>(
+    nodes.find((n) => n.node_type === "service")?.service_id ?? nodes[0]?.service_id ?? "orders-service"
+  );
+  const [chaosAttack, setChaosAttack] = useState<ChaosAttackType>("latency_spike");
+  const [chaosShare, setChaosShare] = useState<number>(0.05);
   const slo = diagnostics.sloStatus;
   const res = diagnostics.resilienceStatus;
   const inventory = diagnostics.inventory ?? [];
+  const chaosRuns = diagnostics.chaosExperiments ?? [];
   const anyFastBurn = Boolean(
     slo?.any_fast_burn ||
       (slo?.fast_burn_alerts ?? 0) > 0 ||
@@ -316,6 +334,143 @@ export function SloResiliencePanel({
               </table>
             )}
           </div>
+        </section>
+
+        {/* Bounded Chaos GameDay Runner & Experiment History */}
+        <section className="panel-surface flex flex-col p-4 xl:col-span-12">
+          <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Flame className="h-4 w-4 text-[#FF9900]" aria-hidden="true" />
+                <h2 className="text-sm font-semibold text-white">
+                  Bounded Chaos GameDay Runner
+                </h2>
+              </div>
+              <p className="mt-0.5 text-xs text-[#94A3B8]">
+                Test fault hypotheses against pre-flight blast-radius budgets and automatic steady-state abort guardrails (prod locked without explicit opt-in).
+              </p>
+            </div>
+            <span className="rounded border border-[#2A3441] bg-[#0F1B2A] px-2 py-0.5 font-mono text-[11px] text-slate-300">
+              {chaosRuns.length} logged runs
+            </span>
+          </div>
+
+          {onRunChaos && (
+            <div className="inset-surface mb-3 flex flex-wrap items-end gap-2.5 p-3">
+              <div className="min-w-[160px] flex-1">
+                <label htmlFor="chaos-target" className="mb-1 block text-[11px] text-[#94A3B8]">
+                  Target Service
+                </label>
+                <select
+                  id="chaos-target"
+                  value={chaosTarget}
+                  onChange={(e) => setChaosTarget(e.target.value)}
+                  className="min-h-[38px] w-full rounded border border-[#2A3441] bg-[#161E2D] px-2.5 text-xs text-white"
+                >
+                  {(nodes.length > 0 ? nodes.map((n) => n.service_id) : [chaosTarget]).map((id) => (
+                    <option key={id} value={id}>
+                      {id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="min-w-[160px] flex-1">
+                <label htmlFor="chaos-attack" className="mb-1 block text-[11px] text-[#94A3B8]">
+                  Fault Vector
+                </label>
+                <select
+                  id="chaos-attack"
+                  value={chaosAttack}
+                  onChange={(e) => setChaosAttack(e.target.value as ChaosAttackType)}
+                  className="min-h-[38px] w-full rounded border border-[#2A3441] bg-[#161E2D] px-2.5 text-xs text-white"
+                >
+                  <option value="latency_spike">latency_spike</option>
+                  <option value="error_surge">error_surge</option>
+                  <option value="resource_exhaustion">resource_exhaustion</option>
+                  <option value="dependency_blackhole">dependency_blackhole</option>
+                  <option value="packet_loss">packet_loss</option>
+                  <option value="clock_skew">clock_skew</option>
+                </select>
+              </div>
+              <div className="w-28">
+                <label htmlFor="chaos-share" className="mb-1 block text-[11px] text-[#94A3B8]">
+                  Traffic ({Math.round(chaosShare * 100)}%)
+                </label>
+                <input
+                  id="chaos-share"
+                  type="number"
+                  min={0.01}
+                  max={0.5}
+                  step={0.05}
+                  value={chaosShare}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setChaosShare(Number.isFinite(v) ? Math.max(0.01, Math.min(0.5, v)) : 0.05);
+                  }}
+                  className="min-h-[38px] w-full rounded border border-[#2A3441] bg-[#161E2D] px-2.5 font-mono text-xs text-white"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={!isLive || isRunningChaos}
+                onClick={() =>
+                  onRunChaos({
+                    target_service: chaosTarget,
+                    attack_type: chaosAttack,
+                    traffic_share: chaosShare,
+                    duration_min: 3.0,
+                    auto_remediate: true,
+                  })
+                }
+                className="btn-press inline-flex min-h-[38px] items-center gap-1.5 rounded bg-[#FF9900] px-3.5 text-xs font-semibold text-[#0F141A] hover:bg-[#EC7211] disabled:opacity-55"
+              >
+                {isRunningChaos ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>Run Bounded GameDay</span>
+              </button>
+            </div>
+          )}
+
+          {chaosRuns.length === 0 ? (
+            <div className="inset-surface p-3 text-xs text-[#94A3B8]">
+              No chaos GameDay experiments recorded in this control-plane session yet.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {chaosRuns.slice(0, 5).map((run) => (
+                <div
+                  key={run.experiment_id}
+                  className="inset-surface flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                      <span className="font-semibold text-white">{run.experiment_id}</span>
+                      <span className="text-[#7AB8F5]">{run.target_service}</span>
+                      <span className="text-slate-300">{run.attack_type}</span>
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                          run.aborted || run.status.includes("blocked")
+                            ? "border-amber-500/45 bg-amber-500/15 text-amber-300"
+                            : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                        }`}
+                      >
+                        {run.status}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[#94A3B8]">{run.summary}</p>
+                  </div>
+                  {run.blast_radius && (
+                    <span className="rounded border border-[#2A3441] bg-[#161E2D] px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                      {run.blast_radius.risk_tier} ({run.blast_radius.error_budget_consumed_pct}% budget)
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       </div>
     </div>

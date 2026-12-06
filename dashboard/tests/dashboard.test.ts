@@ -6,10 +6,13 @@ import { fileURLToPath } from "node:url";
 
 import {
   approveHitlIncident,
+  fetchChaosExperiments,
   fetchControlPlaneState,
+  fetchHealthStatus,
   loadControlPlaneBaseUrl,
   loadControlPlaneToken,
   normalizeControlPlaneBaseUrl,
+  runChaosExperiment,
   saveControlPlaneBaseUrl,
   saveControlPlaneToken,
   triggerDemoScenario,
@@ -208,6 +211,29 @@ describe("API Client Timeouts, Auth Headers & fast_hold Contract", () => {
         (capturedCalls.at(-1)?.headers as Record<string, string>)["X-Control-Plane-Token"],
         "secret-cp-123"
       );
+
+      await approveHitlIncident("vrd-abc", "alice", "explicit-tok", false, {
+        mfaCode: "123456",
+        hitlToken: "alice:deadbeef",
+      });
+      assert.equal(capturedTimeouts.at(-1), 75000);
+      assert.deepEqual(capturedCalls.at(-1)?.body, {
+        operator: "alice",
+        fast_hold: false,
+        mfa_code: "123456",
+        hitl_token: "alice:deadbeef",
+      });
+      assert.equal((capturedCalls.at(-1)?.headers as Record<string, string>)["X-MFA-Code"], "123456");
+
+      await runChaosExperiment(
+        { target_service: "orders-service", attack_type: "latency_spike", traffic_share: 0.05 },
+        "explicit-tok"
+      );
+      assert.equal(capturedCalls.at(-1)?.url, "/api/v1/chaos/run");
+      await fetchChaosExperiments("explicit-tok");
+      assert.equal(capturedCalls.at(-1)?.url, "/api/v1/chaos/experiments");
+      const hMeta = await fetchHealthStatus();
+      assert.equal(hMeta?.status, "ok");
 
       await approveHitlIncident("vrd-abc", "alice", "explicit-tok", true);
       assert.equal(capturedTimeouts.at(-1), 25000);
@@ -417,5 +443,23 @@ describe("Control Plane Base URL Normalization", () => {
       (globalThis as { localStorage?: unknown }).localStorage = prevLocal;
       (globalThis as { window?: unknown }).window = prevWindow;
     }
+  });
+});
+
+describe("Packaging & Bounds Hardening Guards", () => {
+  it("uses relative base path for Electron/PWA assets and matches backend simulate bounds", () => {
+    const dashRoot = path.resolve(__dirname, "..");
+    const viteCfg = fs.readFileSync(path.join(dashRoot, "vite.config.ts"), "utf-8");
+    const indexHtml = fs.readFileSync(path.join(dashRoot, "index.html"), "utf-8");
+    const simModal = fs.readFileSync(path.join(SRC_DIR, "components", "WhatIfSimulatorModal.tsx"), "utf-8");
+    const headerBar = fs.readFileSync(path.join(SRC_DIR, "components", "HeaderBar.tsx"), "utf-8");
+
+    assert.match(viteCfg, /base:\s*["']\.\/["']/);
+    assert.match(indexHtml, /href=["']\.\/manifest\.webmanifest["']/);
+    assert.match(simModal, /min=\{-4\}/);
+    assert.match(simModal, /max=\{10\}/);
+    assert.match(simModal, /max=\{0\.5\}/);
+    assert.match(headerBar, /tokenDraft/);
+    assert.match(headerBar, /Apply/);
   });
 });

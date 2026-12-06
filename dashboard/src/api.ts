@@ -1,4 +1,6 @@
 import type {
+  ChaosExperimentResult,
+  ChaosExperimentSpec,
   ControlPlaneState,
   DemoScenarioId,
   DeveloperDiagnosticsState,
@@ -248,18 +250,40 @@ export async function triggerMonitorScan(
   );
 }
 
+export async function fetchHealthStatus(): Promise<HealthResponse | null> {
+  try {
+    const res = await fetch(resolveApiUrl("/health"), {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as HealthResponse;
+  } catch {
+    return null;
+  }
+}
+
 export async function approveHitlIncident(
   verdictId: string,
   operator = "sre-oncall",
   controlPlaneToken?: string,
-  fastHold = true
+  fastHold = true,
+  opts?: { mfaCode?: string; hitlToken?: string }
 ): Promise<IncidentRecord> {
+  const headers = { ...buildAuthHeaders(controlPlaneToken) };
+  const payload: Record<string, unknown> = { operator, fast_hold: fastHold };
+  if (opts?.mfaCode) {
+    headers["X-MFA-Code"] = opts.mfaCode;
+    payload.mfa_code = opts.mfaCode;
+  }
+  if (opts?.hitlToken) {
+    payload.hitl_token = opts.hitlToken;
+  }
   return fetchJson<IncidentRecord>(
     resolveApiUrl(`/api/v1/incidents/${encodeURIComponent(verdictId)}/approve`),
     {
       method: "POST",
-      headers: buildAuthHeaders(controlPlaneToken),
-      body: JSON.stringify({ operator, fast_hold: fastHold }),
+      headers,
+      body: JSON.stringify(payload),
     },
     fastHold ? 25000 : 75000
   );
@@ -318,11 +342,21 @@ export async function exportAuditChain(
   );
 }
 
+export async function fetchChaosExperiments(
+  controlPlaneToken?: string
+): Promise<ChaosExperimentResult[]> {
+  return fetchJson<ChaosExperimentResult[]>(
+    resolveApiUrl("/api/v1/chaos/experiments"),
+    { headers: buildAuthHeaders(controlPlaneToken) },
+    5000
+  );
+}
+
 export async function fetchDeveloperDiagnostics(
   controlPlaneToken?: string
 ): Promise<DeveloperDiagnosticsState> {
   const authHeaders = buildAuthHeaders(controlPlaneToken);
-  const [sloStatus, resilienceStatus, inventory] = await Promise.all([
+  const [sloStatus, resilienceStatus, inventory, chaosExperiments] = await Promise.all([
     fetchJson<SLOStatusSummary>(resolveApiUrl("/api/v1/slos/status"), { headers: authHeaders }, 5000).catch(
       () => null
     ),
@@ -332,8 +366,24 @@ export async function fetchDeveloperDiagnostics(
     fetchJson<SignedInventoryEntry[]>(resolveApiUrl("/api/v1/inventory"), { headers: authHeaders }, 5000).catch(
       () => []
     ),
+    fetchChaosExperiments(controlPlaneToken).catch(() => []),
   ]);
-  return { sloStatus, resilienceStatus, inventory };
+  return { sloStatus, resilienceStatus, inventory, chaosExperiments };
+}
+
+export async function runChaosExperiment(
+  spec: ChaosExperimentSpec,
+  controlPlaneToken?: string
+): Promise<ChaosExperimentResult> {
+  return fetchJson<ChaosExperimentResult>(
+    resolveApiUrl("/api/v1/chaos/run"),
+    {
+      method: "POST",
+      headers: buildAuthHeaders(controlPlaneToken),
+      body: JSON.stringify(spec),
+    },
+    20000
+  );
 }
 
 export async function resetResilienceBreakers(

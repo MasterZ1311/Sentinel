@@ -5,12 +5,14 @@ import {
   exportAuditChain,
   fetchControlPlaneState,
   fetchDeveloperDiagnostics,
+  fetchHealthStatus,
   fetchIncidentEvidencePack,
   loadControlPlaneBaseUrl,
   loadControlPlaneToken,
   rejectHitlIncident,
   resetDemoSandbox,
   resetResilienceBreakers,
+  runChaosExperiment,
   saveControlPlaneBaseUrl,
   saveControlPlaneToken,
   simulateRemediation,
@@ -36,6 +38,7 @@ import { WhatIfSimulatorModal } from "./components/WhatIfSimulatorModal";
 import { getVerdictMeta, safeFixed, triggerTextDownload } from "./utils";
 import type {
   CausalSpan,
+  ChaosExperimentSpec,
   ControlPlaneState,
   DemoScenarioId,
   DeveloperDiagnosticsState,
@@ -43,6 +46,17 @@ import type {
   SimulateRequest,
   SimulationResult,
 } from "./types";
+
+function formatControlPlaneError(err: unknown, fallback: string): string {
+  const rawMsg = err instanceof Error ? err.message : fallback;
+  if (rawMsg.startsWith("HTTP 401")) {
+    return "Unauthorized (401): enter a valid Operator Token in Settings & Auth.";
+  }
+  if (rawMsg.startsWith("HTTP 403")) {
+    return `Forbidden (403): ${rawMsg}`;
+  }
+  return rawMsg;
+}
 
 function createEmptyControlPlaneState(): ControlPlaneState {
   return {
@@ -140,6 +154,7 @@ export function App() {
   const [state, setState] = useState<ControlPlaneState>(() => createEmptyControlPlaneState());
   const [diagnostics, setDiagnostics] = useState<DeveloperDiagnosticsState>(EMPTY_DIAGNOSTICS);
   const [isLive, setIsLive] = useState<boolean>(false);
+  const [authRequired, setAuthRequired] = useState<boolean>(false);
   const [autoPoll, setAutoPoll] = useState<boolean>(true);
   const [fastHold, setFastHold] = useState<boolean>(true);
   const [controlPlaneToken, setControlPlaneToken] = useState<string>(() =>
@@ -160,6 +175,7 @@ export function App() {
   const [selectedServiceId, setSelectedServiceId] = useState<string | null>(null);
   const [isSimulating, setIsSimulating] = useState(false);
   const [isResettingBreakers, setIsResettingBreakers] = useState(false);
+  const [isRunningChaos, setIsRunningChaos] = useState(false);
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [simError, setSimError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -247,6 +263,7 @@ export function App() {
           });
         }
         wasLiveRef.current = true;
+        setAuthRequired(false);
         fetchDeveloperDiagnostics(controlPlaneToken)
           .then((diag) => {
             if (gen === syncGenRef.current) {
@@ -259,13 +276,22 @@ export function App() {
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.startsWith("HTTP 401") || msg.startsWith("HTTP 403")) {
           setIsLive(true);
+          setAuthRequired(true);
           wasLiveRef.current = false;
+          void fetchHealthStatus().then((h) => {
+            if (h && gen === syncGenRef.current) {
+              setState((prev) => ({ ...prev, health: h }));
+            }
+          });
           setStatusBanner({
             tone: "error",
-            text: "Authentication required: enter a valid X-Control-Plane-Token to inspect live telemetry.",
+            text: msg.startsWith("HTTP 403")
+              ? "Forbidden (403): operator or approver role token required."
+              : "Authentication required (401): enter a valid X-Control-Plane-Token to inspect live telemetry.",
           });
         } else {
           setIsLive(false);
+          setAuthRequired(false);
           wasLiveRef.current = false;
           setState(createEmptyControlPlaneState());
           setDiagnostics(EMPTY_DIAGNOSTICS);
@@ -346,16 +372,16 @@ export function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Auto-poll loop (every 2.5s when live, every 5s probing /health when offline so starting backend auto-connects)
+  // Auto-poll loop (every 2.5s when live, every 5s probing /health when offline; pause while 401/403 auth is pending)
   useEffect(() => {
-    if (!autoPoll) return;
+    if (!autoPoll || authRequired) return;
     const intervalMs = isLive ? 2500 : 5000;
     const timer = window.setInterval(() => {
       if (busyScenario !== null || isHitlActionPending) return;
       void syncLiveState(false);
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [autoPoll, isLive, busyScenario, isHitlActionPending, syncLiveState]);
+  }, [autoPoll, authRequired, isLive, busyScenario, isHitlActionPending, syncLiveState]);
 
   const handleInstallPwa = async () => {
     if (!installPromptEvent) return;
@@ -372,6 +398,8 @@ export function App() {
   };
 
   const openSimulatorForTarget = (targetId?: string) => {
+    setSimResult(null);
+    setSimError(null);
     setSimTargetId(targetId ?? selectedServiceId ?? null);
     setSimOpen(true);
   };
@@ -404,11 +432,10 @@ export function App() {
           )}ms (status: ${inc.execution_status})`,
         });
       } catch (err) {
-        const rawMsg = err instanceof Error ? err.message : "Failed to trigger scenario";
-        const message = rawMsg.startsWith("HTTP 401")
-          ? "Unauthorized (401): enter your Operator Token in Settings & Auth."
-          : rawMsg;
-        setStatusBanner({ tone: "error", text: `Simulation failed: ${message}` });
+        setStatusBanner({
+          tone: "error",
+          text: `Simulation failed: ${formatControlPlaneError(err, "Failed to trigger scenario")}`,
+        });
       } finally {
         setBusyScenario(null);
       }
@@ -487,11 +514,10 @@ export function App() {
           });
         }
       } catch (err) {
-        const rawMsg = err instanceof Error ? err.message : "Scan failed";
-        const message = rawMsg.startsWith("HTTP 401")
-          ? "Unauthorized (401): enter your Operator Token in Settings & Auth."
-          : rawMsg;
-        setStatusBanner({ tone: "error", text: `Service scan failed: ${message}` });
+        setStatusBanner({
+          tone: "error",
+          text: `Service scan failed: ${formatControlPlaneError(err, "Scan failed")}`,
+        });
       } finally {
         setBusyScenario(null);
       }
@@ -505,7 +531,11 @@ export function App() {
     setBusyScenario(null);
   };
 
-  const handleApproveHitl = async (verdictId: string, operator: string) => {
+  const handleApproveHitl = async (
+    verdictId: string,
+    operator: string,
+    opts?: { mfaCode?: string; hitlToken?: string }
+  ) => {
     setIsHitlActionPending(true);
     if (isLive) {
       try {
@@ -513,7 +543,8 @@ export function App() {
           verdictId,
           operator,
           controlPlaneToken,
-          fastHold
+          fastHold,
+          opts
         );
         await syncLiveState(false);
         setSelectedIncidentId(updated.incident_id);
@@ -524,11 +555,10 @@ export function App() {
           }`,
         });
       } catch (err) {
-        const rawMsg = err instanceof Error ? err.message : "Approval failed";
-        const message = rawMsg.startsWith("HTTP 401")
-          ? "Unauthorized (401): enter your Operator Token in Settings & Auth."
-          : rawMsg;
-        setStatusBanner({ tone: "error", text: `Approval failed: ${message}` });
+        setStatusBanner({
+          tone: "error",
+          text: `Approval failed: ${formatControlPlaneError(err, "Approval failed")}`,
+        });
       } finally {
         setIsHitlActionPending(false);
       }
@@ -540,6 +570,28 @@ export function App() {
       text: "Control plane is offline. Cannot execute HITL approval without live backend.",
     });
     setIsHitlActionPending(false);
+  };
+
+  const handleRunChaos = async (spec: ChaosExperimentSpec) => {
+    if (!isLive) return;
+    setIsRunningChaos(true);
+    try {
+      const res = await runChaosExperiment(spec, controlPlaneToken);
+      const diag = await fetchDeveloperDiagnostics(controlPlaneToken);
+      setDiagnostics(diag);
+      await syncLiveState(false);
+      setStatusBanner({
+        tone: res.aborted || res.status.includes("blocked") ? "warn" : "success",
+        text: `Chaos GameDay ${res.experiment_id} (${res.status}): ${res.summary}`,
+      });
+    } catch (err) {
+      setStatusBanner({
+        tone: "error",
+        text: `Chaos GameDay failed: ${formatControlPlaneError(err, "Chaos execution failed")}`,
+      });
+    } finally {
+      setIsRunningChaos(false);
+    }
   };
 
   const handleRejectHitl = async (
@@ -745,6 +797,7 @@ export function App() {
 
       <HeaderBar
         isLive={isLive}
+        authRequired={authRequired}
         health={state.health}
         monitorStatus={state.monitorStatus}
         telemetryAgeSec={telemetryAgeSec}
@@ -759,10 +812,12 @@ export function App() {
         onRefreshNow={() => void syncLiveState(false)}
         onRetryLive={() => {
           firstProbeRef.current = true;
+          setAuthRequired(false);
           void syncLiveState(true);
         }}
         controlPlaneToken={controlPlaneToken}
         onChangeControlPlaneToken={(token) => {
+          setAuthRequired(false);
           setControlPlaneToken(token);
           saveControlPlaneToken(token);
         }}
@@ -925,7 +980,7 @@ export function App() {
                   <HitlProofCardPanel
                     incident={selectedIncident}
                     isActionPending={isHitlActionPending}
-                    onApprove={(verdictId, op) => void handleApproveHitl(verdictId, op)}
+                    onApprove={(verdictId, op, opts) => void handleApproveHitl(verdictId, op, opts)}
                     onReject={(verdictId, op, reason) =>
                       void handleRejectHitl(verdictId, op, reason)
                     }
@@ -959,9 +1014,12 @@ export function App() {
           {showResilience && (
             <SloResiliencePanel
               diagnostics={diagnostics}
+              nodes={state.telemetry.snapshot.nodes}
               isLive={isLive}
               onResetBreakers={() => void handleResetBreakers()}
               isResettingBreakers={isResettingBreakers}
+              onRunChaos={(spec) => void handleRunChaos(spec)}
+              isRunningChaos={isRunningChaos}
             />
           )}
         </main>
@@ -969,7 +1027,11 @@ export function App() {
 
       <WhatIfSimulatorModal
         open={simOpen}
-        onClose={() => setSimOpen(false)}
+        onClose={() => {
+          setSimOpen(false);
+          setSimResult(null);
+          setSimError(null);
+        }}
         nodes={state.telemetry.snapshot.nodes}
         eops={state.eops}
         initialTargetId={simTargetId}

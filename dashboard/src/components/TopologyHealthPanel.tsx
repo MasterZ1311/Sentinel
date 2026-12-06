@@ -239,8 +239,26 @@ export function TopologyHealthPanel({
               <g
                 key={node.service_id}
                 transform={`translate(${cardX}, ${cardY})`}
+                role={onSelectService ? "button" : undefined}
+                tabIndex={onSelectService ? 0 : undefined}
+                aria-pressed={onSelectService ? isSelected : undefined}
+                aria-label={`${node.service_id} (${node.healthy_replicas}/${node.replicas} healthy)`}
                 onClick={() => toggleService(node.service_id)}
-                className={onSelectService ? "cursor-pointer" : undefined}
+                onKeyDown={
+                  onSelectService
+                    ? (e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          toggleService(node.service_id);
+                        }
+                      }
+                    : undefined
+                }
+                className={
+                  onSelectService
+                    ? "cursor-pointer focus:outline-none focus-visible:opacity-95"
+                    : undefined
+                }
               >
                 <title>{node.service_id}</title>
                 <rect
@@ -340,7 +358,20 @@ export function TopologyHealthPanel({
           return (
             <div
               key={node.service_id}
+              role={onSelectService ? "button" : undefined}
+              tabIndex={onSelectService ? 0 : undefined}
+              aria-pressed={onSelectService ? isSelected : undefined}
               onClick={() => toggleService(node.service_id)}
+              onKeyDown={
+                onSelectService
+                  ? (e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        toggleService(node.service_id);
+                      }
+                    }
+                  : undefined
+              }
               className={`flex flex-col rounded-md border bg-[#0F1B2A] p-3.5 transition-colors duration-150 ${
                 onSelectService ? "cursor-pointer" : ""
               } ${isSelected ? "border-[#539FE5] ring-1 ring-[#539FE5]/40" : styles.border}`}
@@ -513,7 +544,7 @@ export function TopologyHealthPanel({
                       e.stopPropagation();
                       onSimulateService(node.service_id);
                     }}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-[#7AB8F5] hover:bg-[#161E2D] hover:text-white"
+                    className="inline-flex min-h-[44px] sm:min-h-[28px] items-center gap-1 rounded px-2 py-1 font-medium text-[#7AB8F5] hover:bg-[#161E2D] hover:text-white"
                   >
                     <FlaskConical className="h-3 w-3" aria-hidden="true" />
                     <span>What-If</span>

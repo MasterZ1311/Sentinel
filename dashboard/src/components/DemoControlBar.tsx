@@ -101,7 +101,9 @@ export function DemoControlBar({
     Boolean(onOpenTokenSettings) &&
     statusBanner?.tone === "error" &&
     (statusBanner.text.includes("401") ||
+      statusBanner.text.includes("403") ||
       statusBanner.text.includes("Authentication") ||
+      statusBanner.text.includes("Forbidden") ||
       statusBanner.text.includes("X-Control-Plane-Token"));
 
   return (

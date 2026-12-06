@@ -31,9 +31,65 @@ import {
 interface HitlProofCardPanelProps {
   incident: IncidentRecord | null;
   isActionPending: boolean;
-  onApprove: (verdictId: string, operator: string) => void;
+  onApprove: (
+    verdictId: string,
+    operator: string,
+    opts?: { mfaCode?: string; hitlToken?: string }
+  ) => void;
   onReject: (verdictId: string, operator: string, reason: string) => void;
   onExportEvidencePack?: (incidentId: string) => void;
+}
+
+const OPERATOR_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._@-]{0,63}$/;
+
+function executionBadgeStyle(executionStatus: string): { label: string; cls: string } {
+  switch (executionStatus) {
+    case "executed":
+      return {
+        label: "EXECUTED",
+        cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
+      };
+    case "shadow_verified":
+      return {
+        label: "SHADOW AUDIT",
+        cls: "border-sky-500/45 bg-sky-500/15 text-sky-300",
+      };
+    case "verifying_hold":
+      return {
+        label: "VERIFYING HOLD",
+        cls: "border-amber-500/45 bg-amber-500/15 text-amber-300",
+      };
+    case "pending_hitl":
+      return {
+        label: "AWAITING HITL",
+        cls: "border-amber-500/45 bg-amber-500/15 text-amber-300",
+      };
+    case "rejected_by_operator":
+      return {
+        label: "DECLINED BY OPERATOR",
+        cls: "border-red-500/45 bg-red-500/15 text-red-300",
+      };
+    case "rolled_back":
+      return {
+        label: "ROLLED BACK",
+        cls: "border-red-500/45 bg-red-500/15 text-red-300",
+      };
+    case "execution_failed":
+      return {
+        label: "EXECUTION FAILED",
+        cls: "border-red-500/45 bg-red-500/15 text-red-300",
+      };
+    case "blocked":
+      return {
+        label: "BLOCKED BEFORE EXECUTION",
+        cls: "border-red-500/45 bg-red-500/15 text-red-300",
+      };
+    default:
+      return {
+        label: executionStatus.toUpperCase(),
+        cls: "border-[#2A3441] bg-[#0F1B2A] text-slate-300",
+      };
+  }
 }
 
 const PROOF_LINE_LABELS = [
@@ -103,6 +159,9 @@ export function HitlProofCardPanel({
 }: HitlProofCardPanelProps) {
   const [operator, setOperator] = useState("sre-oncall");
   const [rejectReason, setRejectReason] = useState("Operator vetoed via HITL Proof Card");
+  const [mfaCode, setMfaCode] = useState("");
+  const [hitlToken, setHitlToken] = useState("");
+  const [showAuthInputs, setShowAuthInputs] = useState(false);
   const [showDoraDrawer, setShowDoraDrawer] = useState(false);
   const [showTechProof, setShowTechProof] = useState(false);
   const [doraTab, setDoraTab] = useState<"markdown" | "json">("markdown");
@@ -176,6 +235,12 @@ export function HitlProofCardPanel({
       : 0;
   const latchPct = Math.max(0, Math.min(100, maxR > 0 ? (occurrences / maxR) * 100 : 0));
 
+  const trimmedOperator = operator.trim();
+  const effectiveOperator = trimmedOperator || "sre-oncall";
+  const isOperatorValid =
+    trimmedOperator.length === 0 || OPERATOR_ID_RE.test(trimmedOperator);
+  const execMeta = executionBadgeStyle(execution_status);
+
   return (
     <section
       className={`flex h-full flex-col rounded-lg border bg-[#161E2D] p-4 ${meta.borderClass}`}
@@ -199,10 +264,25 @@ export function HitlProofCardPanel({
           >
             {meta.humanLabel ?? meta.label}
           </span>
+          <span className={`rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${execMeta.cls}`}>
+            {execMeta.label}
+          </span>
           <span className="rounded border border-[#2A3441] bg-[#0F1B2A] px-2 py-0.5 font-mono text-[11px] tabular-nums text-emerald-300">
             {safeFixed(verdict.verified_latency_ms, 2)}ms
           </span>
         </div>
+      </div>
+
+      {/* Recommended Intent vs Execution Outcome Contrast */}
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded border border-[#2A3441] bg-[#0F1B2A]/80 px-3 py-1.5 font-mono text-[11px]">
+        <span className="text-slate-300">
+          Recommended:{" "}
+          <span className="font-semibold text-white">{bundle.intent.action_type}</span>
+          {" -> "}
+          <span className="text-[#7AB8F5]">{bundle.intent.target_id}</span>
+          {bundle.intent.target_git_sha ? ` (sha ${bundle.intent.target_git_sha})` : ""}
+        </span>
+        <span className="text-slate-400">EOP: {bundle.intent.eop_id}</span>
       </div>
 
       {/* 3-Line Plain-English Action Summary */}
@@ -246,8 +326,13 @@ export function HitlProofCardPanel({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={isActionPending}
-              onClick={() => onApprove(verdict.verdict_id, operator || "sre-oncall")}
+              disabled={isActionPending || !isOperatorValid}
+              onClick={() =>
+                onApprove(verdict.verdict_id, effectiveOperator, {
+                  mfaCode: mfaCode.trim() || undefined,
+                  hitlToken: hitlToken.trim() || undefined,
+                })
+              }
               className="inline-flex min-h-[44px] sm:min-h-[38px] flex-1 items-center justify-center gap-2 rounded bg-[#FF9900] px-4 text-xs font-bold text-[#0F141A] transition-colors duration-150 hover:bg-[#EC7211] disabled:opacity-60"
             >
               {isActionPending ? (
@@ -260,11 +345,11 @@ export function HitlProofCardPanel({
 
             <button
               type="button"
-              disabled={isActionPending}
+              disabled={isActionPending || !isOperatorValid}
               onClick={() =>
                 onReject(
                   verdict.verdict_id,
-                  operator || "sre-oncall",
+                  effectiveOperator,
                   rejectReason || "Operator declined"
                 )
               }
@@ -274,6 +359,41 @@ export function HitlProofCardPanel({
               <span>Decline</span>
             </button>
           </div>
+          {!isOperatorValid && (
+            <p className="mt-1.5 text-[11px] text-red-300" role="alert">
+              Operator ID must be 1-64 chars starting with letter/digit (`a-z`, `0-9`, `.`, `_`, `@`, `-`).
+            </p>
+          )}
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAuthInputs((prev) => !prev)}
+              className="text-[11px] font-medium text-amber-300 underline-offset-2 hover:underline"
+            >
+              {showAuthInputs ? "Hide MFA / HITL Token" : "Production MFA / HITL Token (if required)"}
+            </button>
+          </div>
+          {showAuthInputs && (
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="text"
+                inputMode="numeric"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+                aria-label="TOTP MFA code"
+                placeholder="6-digit MFA TOTP (X-MFA-Code)"
+                className="h-8 w-full rounded border border-[#2A3441] bg-[#0F1B2A] px-2.5 font-mono text-xs text-slate-200 placeholder:text-slate-400 focus-visible:border-[#539FE5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#539FE5]"
+              />
+              <input
+                type="password"
+                value={hitlToken}
+                onChange={(e) => setHitlToken(e.target.value)}
+                aria-label="Pre-signed HITL HMAC token"
+                placeholder="HITL HMAC signature token (prod)"
+                className="h-8 w-full rounded border border-[#2A3441] bg-[#0F1B2A] px-2.5 font-mono text-xs text-slate-200 placeholder:text-slate-400 focus-visible:border-[#539FE5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#539FE5]"
+              />
+            </div>
+          )}
           <input
             type="text"
             value={rejectReason}
@@ -531,7 +651,9 @@ export function HitlProofCardPanel({
             <div className="flex items-center gap-2 font-mono text-[11px]">
               <span
                 className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-semibold ${
-                  hold_verification.passed
+                  execution_status === "shadow_verified"
+                    ? "border-sky-500/45 bg-sky-500/15 text-sky-300"
+                    : hold_verification.passed
                     ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
                     : "border-red-500/45 bg-red-500/10 text-red-300"
                 }`}
@@ -541,7 +663,11 @@ export function HitlProofCardPanel({
                 ) : (
                   <RotateCcw className="h-3 w-3" />
                 )}
-                {hold_verification.status.toUpperCase()}
+                {execution_status === "shadow_verified"
+                  ? "SHADOW AUDIT (NO MUTATION)"
+                  : execution_status === "blocked"
+                  ? "BLOCKED BEFORE EXECUTION"
+                  : hold_verification.status.toUpperCase()}
               </span>
               <span className="tabular-nums text-slate-400">
                 {hold_verification.hold_window_sec}s window
@@ -550,7 +676,13 @@ export function HitlProofCardPanel({
           ) : (
             <span
               className={`text-xs ${
-                execution_status === "blocked" || verdict.status !== "awaiting_hitl"
+                execution_status === "shadow_verified"
+                  ? "text-sky-300"
+                  : execution_status === "blocked" ||
+                    execution_status === "rejected_by_operator" ||
+                    execution_status === "execution_failed" ||
+                    execution_status === "rolled_back" ||
+                    verdict.status !== "awaiting_hitl"
                   ? "text-red-300"
                   : "text-amber-300"
               }`}
@@ -559,11 +691,17 @@ export function HitlProofCardPanel({
                 ? "Declined before execution"
                 : execution_status === "shadow_verified"
                 ? "Shadow Audit: verified safe without mutating cluster"
+                : execution_status === "execution_failed"
+                ? "Remediation failed prior to recovery hold"
+                : execution_status === "rolled_back"
+                ? "Rolled back safely before stabilization"
+                : execution_status === "blocked"
+                ? "Blocked safely before execution"
                 : execution_status === "verifying_hold"
                 ? "Running async health verification..."
                 : verdict.status === "approved_auto"
                 ? "Health verification pending"
-                : execution_status === "blocked" || verdict.status !== "awaiting_hitl"
+                : verdict.status !== "awaiting_hitl"
                 ? "Blocked safely before execution"
                 : "Waiting for your approval"}
             </span>
@@ -599,7 +737,9 @@ export function HitlProofCardPanel({
             )}
             {(hold_verification.poll_count !== undefined ||
               (hold_verification.final_metrics &&
-                Object.keys(hold_verification.final_metrics).length > 0)) && (
+                Object.keys(hold_verification.final_metrics).length > 0) ||
+              (hold_verification.downstream_checks &&
+                Object.keys(hold_verification.downstream_checks).length > 0)) && (
               <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-300">
                 {hold_verification.poll_count !== undefined && (
                   <span className="text-slate-400">Checks: {hold_verification.poll_count}</span>
@@ -611,6 +751,15 @@ export function HitlProofCardPanel({
                       className="rounded border border-[#2A3441] bg-[#0F1B2A] px-1.5 py-0.5 text-slate-300 tabular-nums"
                     >
                       {k}={typeof v === "number" ? safeFixed(v, 3, "0") : String(v)}
+                    </span>
+                  ))}
+                {hold_verification.downstream_checks &&
+                  Object.entries(hold_verification.downstream_checks).map(([k, v]) => (
+                    <span
+                      key={`ds-${k}`}
+                      className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-sky-200 tabular-nums"
+                    >
+                      downstream {k}={typeof v === "number" ? safeFixed(v, 3, "0") : String(v)}
                     </span>
                   ))}
               </div>
@@ -646,10 +795,18 @@ export function HitlProofCardPanel({
               </div>
             )}
           </div>
-        ) : (
+        ) : execution_status === "verifying_hold" ||
+          (verdict.status === "approved_auto" &&
+            execution_status !== "blocked" &&
+            execution_status !== "rejected_by_operator" &&
+            execution_status !== "execution_failed" &&
+            execution_status !== "rolled_back" &&
+            execution_status !== "shadow_verified") ? (
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#0F1B2A]">
             <div className="h-full w-1/4 rounded-full bg-amber-500/70" />
           </div>
+        ) : (
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#0F1B2A]" />
         )}
 
         {/* Incident Audit Report & Export Drawer */}

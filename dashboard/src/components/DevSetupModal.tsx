@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
+import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
 import {
   Check,
   Code2,
@@ -67,15 +68,8 @@ export function DevSetupModal({
   isDesktopApp,
 }: DevSetupModalProps) {
   const [tab, setTab] = useState<SetupTab>("desktop");
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocusTrap(open, dialogRef, onClose);
 
   if (!open) return null;
 
@@ -89,7 +83,10 @@ export function DevSetupModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-[#2A3441] bg-[#161E2D] shadow-2xl">
+      <div
+        ref={dialogRef}
+        className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-[#2A3441] bg-[#161E2D] shadow-2xl"
+      >
         <div className="flex items-start justify-between gap-3 border-b border-[#2A3441] px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#FF9900]/40 bg-[#FF9900]/15 text-[#FF9900]">

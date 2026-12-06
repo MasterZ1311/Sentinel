@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useRef } from "react";
+import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
 import {
   Activity,
   ChevronLeft,
@@ -54,16 +55,8 @@ export function ConsoleSidebar({
   sloAlertCount = 0,
   onOpenDevSetup,
 }: ConsoleSidebarProps) {
-  useEffect(() => {
-    if (!mobileOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onCloseMobile();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mobileOpen, onCloseMobile]);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocusTrap(mobileOpen, drawerRef, onCloseMobile);
 
   const items: NavItem[] = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -238,7 +231,9 @@ export function ConsoleSidebar({
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative z-50 w-64 max-w-[80vw]">{navContent(true)}</div>
+          <div ref={drawerRef} className="relative z-50 w-64 max-w-[80vw]">
+            {navContent(true)}
+          </div>
         </div>
       )}
     </>

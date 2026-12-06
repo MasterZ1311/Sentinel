@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
 import {
   CheckCircle2,
   FlaskConical,
@@ -64,33 +65,51 @@ export function WhatIfSimulatorModal({
   const [eopId, setEopId] = useState("EOP-OOM-CLAMP");
   const [targetGitSha, setTargetGitSha] = useState(defaultSvcSha);
   const [replicaDelta, setReplicaDelta] = useState(0);
+  const [replicaDeltaDraft, setReplicaDeltaDraft] = useState("0");
   const [shedPct, setShedPct] = useState(0);
   const [summary, setSummary] = useState(
     "What-If proof simulation against current live telemetry."
   );
 
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const wasOpenRef = useRef(false);
+  const prevInitTargetRef = useRef<string | null>(initialTargetId);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
-    if (!open) return;
-    const nextTarget = initialTargetId || defaultTarget;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    const openedJustNow = !wasOpenRef.current;
+    const initChanged = prevInitTargetRef.current !== initialTargetId;
+    wasOpenRef.current = true;
+    prevInitTargetRef.current = initialTargetId;
+    if (!openedJustNow && !initChanged) {
+      return;
+    }
+    const latestNodes = nodesRef.current;
+    const fallbackNode = latestNodes.find((n) => n.node_type === "service") ?? latestNodes[0];
+    const nextTarget = initialTargetId || fallbackNode?.service_id || "host-system";
     setTargetId(nextTarget);
-    const found = nodes.find((n) => n.service_id === nextTarget);
+    const found = latestNodes.find((n) => n.service_id === nextTarget);
     if (found?.current_git_sha) {
       setTargetGitSha(found.current_git_sha);
     }
-  }, [defaultTarget, initialTargetId, nodes, open]);
+  }, [initialTargetId, open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  useDialogFocusTrap(open, dialogRef, onClose);
 
   if (!open) return null;
+
+  const clampReplicaDelta = (raw: number): number =>
+    Number.isFinite(raw) ? Math.max(-4, Math.min(10, Math.trunc(raw))) : 0;
+
+  const parsedDraftDelta =
+    replicaDeltaDraft === "" || replicaDeltaDraft === "-"
+      ? replicaDelta
+      : clampReplicaDelta(Number(replicaDeltaDraft));
 
   const buildPayload = (overrides?: Partial<SimulateRequest>): SimulateRequest => ({
     target_id: overrides?.target_id ?? targetId,
@@ -98,7 +117,7 @@ export function WhatIfSimulatorModal({
     fault_domain: overrides?.fault_domain ?? faultDomain,
     eop_id: overrides?.eop_id ?? eopId,
     target_git_sha: overrides?.target_git_sha ?? (targetGitSha.trim() || null),
-    replica_delta: overrides?.replica_delta ?? replicaDelta,
+    replica_delta: overrides?.replica_delta ?? parsedDraftDelta,
     shed_pct: overrides?.shed_pct ?? shedPct,
     summary: overrides?.summary ?? summary,
     synthetic_anomaly: true,
@@ -121,10 +140,26 @@ export function WhatIfSimulatorModal({
     setEopId(preset.eop_id);
     setTargetGitSha(preset.target_git_sha);
     setReplicaDelta(preset.replica_delta);
+    setReplicaDeltaDraft(String(preset.replica_delta));
     setShedPct(preset.shed_pct);
     setSummary(preset.summary);
     onSimulate(buildPayload(preset));
   };
+
+  const eopChoices =
+    eops.length > 0
+      ? eops.map((ep) => ({
+          id: ep.eop_id,
+          label: `${ep.eop_id} (${ep.fault_domain})`,
+          domain: ep.fault_domain,
+          allowed: ep.allowed_actions,
+        }))
+      : Object.entries(DOMAIN_DEFAULT_EOP).map(([domain, id]) => ({
+          id,
+          label: `${id} (${domain})`,
+          domain: domain as FaultDomain,
+          allowed: [] as ActionType[],
+        }));
 
   const verdictMeta = result ? getVerdictMeta(result.verdict.status) : null;
 
@@ -138,7 +173,10 @@ export function WhatIfSimulatorModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-[#2A3441] bg-[#0F1B2A] shadow-2xl">
+      <div
+        ref={dialogRef}
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-[#2A3441] bg-[#0F1B2A] shadow-2xl"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#2A3441] bg-[#161E2D] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
@@ -303,25 +341,44 @@ export function WhatIfSimulatorModal({
               <label htmlFor="sim-domain" className="mb-1 block text-[11px] text-[#94A3B8]">
                 Fault Domain &amp; EOP
               </label>
-              <select
-                id="sim-domain"
-                value={faultDomain}
-                onChange={(e) => {
-                  const nextDom = e.target.value as FaultDomain;
-                  setFaultDomain(nextDom);
-                  const matchedEop = eops.find((ep) => ep.fault_domain === nextDom);
-                  setEopId(matchedEop?.eop_id ?? DOMAIN_DEFAULT_EOP[nextDom]);
-                  if (matchedEop?.allowed_actions.length && !matchedEop.allowed_actions.includes(actionType)) {
-                    setActionType(matchedEop.allowed_actions[0]);
-                  }
-                }}
-                className="min-h-[38px] w-full rounded border border-[#2A3441] bg-[#0F1B2A] px-2.5 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#539FE5]"
-              >
-                <option value="oom_leak">oom_leak (EOP-OOM-CLAMP)</option>
-                <option value="bad_deploy_sha">bad_deploy_sha (EOP-BAD-SHA-ROLLBACK)</option>
-                <option value="db_pool_saturation">db_pool_saturation (EOP-DB-POOL-THROTTLE)</option>
-                <option value="traffic_spike">traffic_spike (EOP-TRAFFIC-SCALE)</option>
-              </select>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                <select
+                  id="sim-domain"
+                  value={faultDomain}
+                  onChange={(e) => {
+                    const nextDom = e.target.value as FaultDomain;
+                    setFaultDomain(nextDom);
+                    const matchedEop = eops.find((ep) => ep.fault_domain === nextDom);
+                    setEopId(matchedEop?.eop_id ?? DOMAIN_DEFAULT_EOP[nextDom]);
+                    if (matchedEop?.allowed_actions.length && !matchedEop.allowed_actions.includes(actionType)) {
+                      setActionType(matchedEop.allowed_actions[0]);
+                    }
+                  }}
+                  className="min-h-[38px] w-full rounded border border-[#2A3441] bg-[#0F1B2A] px-2.5 text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#539FE5]"
+                >
+                  <option value="oom_leak">oom_leak</option>
+                  <option value="bad_deploy_sha">bad_deploy_sha</option>
+                  <option value="db_pool_saturation">db_pool_saturation</option>
+                  <option value="traffic_spike">traffic_spike</option>
+                  <option value="unknown">unknown</option>
+                </select>
+                <select
+                  id="sim-eop"
+                  aria-label="Runbook EOP"
+                  value={eopId}
+                  onChange={(e) => setEopId(e.target.value)}
+                  className="min-h-[38px] w-full rounded border border-[#2A3441] bg-[#0F1B2A] px-2.5 font-mono text-xs text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#539FE5]"
+                >
+                  {!eopChoices.some((c) => c.id === eopId) && (
+                    <option value={eopId}>{eopId}</option>
+                  )}
+                  {eopChoices.map((ep) => (
+                    <option key={ep.id} value={ep.id}>
+                      {ep.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div>
@@ -339,26 +396,44 @@ export function WhatIfSimulatorModal({
 
             <div>
               <label htmlFor="sim-delta" className="mb-1 block text-[11px] text-[#94A3B8]">
-                Replica Delta / Shed Ratio ({Math.round(shedPct * 100)}%)
+                Replica Delta (-4..10) / Shed Ratio ({Math.round(shedPct * 100)}%, max 50%)
               </label>
               <div className="flex items-center gap-2">
                 <input
                   id="sim-delta"
                   type="number"
-                  min={-10}
-                  max={20}
-                  value={replicaDelta}
-                  onChange={(e) => setReplicaDelta(Number(e.target.value) || 0)}
+                  min={-4}
+                  max={10}
+                  value={replicaDeltaDraft}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setReplicaDeltaDraft(raw);
+                    if (raw === "" || raw === "-") return;
+                    const parsed = Number(raw);
+                    if (Number.isFinite(parsed)) {
+                      setReplicaDelta(clampReplicaDelta(parsed));
+                    }
+                  }}
+                  onBlur={() => {
+                    const clamped = clampReplicaDelta(Number(replicaDeltaDraft));
+                    setReplicaDelta(clamped);
+                    setReplicaDeltaDraft(String(clamped));
+                  }}
                   className="min-h-[38px] w-24 rounded border border-[#2A3441] bg-[#0F1B2A] px-2.5 font-mono text-xs text-white"
                 />
                 <input
                   aria-label="Shed ratio"
                   type="number"
                   min={0}
-                  max={1}
+                  max={0.5}
                   step={0.05}
                   value={shedPct}
-                  onChange={(e) => setShedPct(Math.max(0, Math.min(1, Number(e.target.value) || 0)))}
+                  onChange={(e) => {
+                    const parsed = Number(e.target.value);
+                    setShedPct(
+                      Number.isFinite(parsed) ? Math.max(0, Math.min(0.5, parsed)) : 0
+                    );
+                  }}
                   className="min-h-[38px] flex-1 rounded border border-[#2A3441] bg-[#0F1B2A] px-2.5 font-mono text-xs text-white"
                 />
               </div>

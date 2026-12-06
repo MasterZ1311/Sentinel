@@ -414,10 +414,47 @@ export interface SignedInventoryEntry {
   signature_hmac?: string;
 }
 
+export type ChaosAttackType =
+  | "latency_spike"
+  | "error_surge"
+  | "resource_exhaustion"
+  | "dependency_blackhole"
+  | "packet_loss"
+  | "clock_skew";
+
+export interface ChaosExperimentSpec {
+  experiment_id?: string;
+  target_service: string;
+  attack_type: ChaosAttackType;
+  hypothesis?: string;
+  traffic_share?: number;
+  duration_min?: number;
+  magnitude?: number;
+  auto_remediate?: boolean;
+}
+
+export interface ChaosExperimentResult {
+  experiment_id: string;
+  status: string;
+  target_service: string;
+  attack_type: string;
+  hypothesis: string;
+  aborted: boolean;
+  abort_reasons: string[];
+  baseline_restored: boolean;
+  summary: string;
+  blast_radius?: {
+    risk_tier: string;
+    error_budget_consumed_pct: number;
+    recommendation: string;
+  };
+}
+
 export interface DeveloperDiagnosticsState {
   sloStatus: SLOStatusSummary | null;
   resilienceStatus: ResilienceStatus | null;
   inventory: SignedInventoryEntry[];
+  chaosExperiments?: ChaosExperimentResult[];
 }
 
 export interface SentinelDesktopBridge {
