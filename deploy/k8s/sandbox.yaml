@@ -38,6 +38,8 @@ spec:
           env:
             - name: PORT
               value: "8010"
+            - name: SENTINEL_ENV
+              value: "prod"
             - name: SENTINEL_SANDBOX_TOKEN
               valueFrom:
                 secretKeyRef:

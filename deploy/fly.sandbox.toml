@@ -13,6 +13,7 @@ primary_region = "iad"
 
 [env]
   PORT = "8010"
+  SENTINEL_ENV = "prod"
 
 [processes]
   app = "uvicorn sandbox.target_app:app --host [::] --port 8010 --proxy-headers"

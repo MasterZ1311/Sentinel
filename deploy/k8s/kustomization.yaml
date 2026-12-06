@@ -5,7 +5,7 @@ namespace: sentinel-pcc
 
 resources:
   - namespace.yaml
-  - secret.example.yaml
+  # Create sentinel-pcc-secrets out-of-band (never commit or apply secret.example.yaml via kustomize)
   - sandbox.yaml
   - controlplane.yaml
   - ingress.yaml

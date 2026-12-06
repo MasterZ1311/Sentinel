@@ -35,7 +35,6 @@ WORKDIR /app
 COPY --from=python-builder /opt/venv /opt/venv
 COPY --chown=${UID}:${GID} pyproject.toml ./
 COPY --chown=${UID}:${GID} sentinel_pcc/ ./sentinel_pcc/
-COPY --chown=${UID}:${GID} sandbox/ ./sandbox/
 COPY --chown=${UID}:${GID} eops/ ./eops/
 COPY --from=dashboard-builder --chown=${UID}:${GID} /dashboard/dist ./dashboard/dist
 
@@ -51,7 +50,7 @@ ENV PATH="/opt/venv/bin:$PATH" \
     SENTINEL_LLM_TIMEOUT_SEC="15.0" \
     SENTINEL_LLM_MAX_RETRIES="2" \
     SENTINEL_ACTUATOR_MODE="sandbox" \
-    SENTINEL_SANDBOX_MODE="memory" \
+    SENTINEL_SANDBOX_MODE="http" \
     SENTINEL_N1_ALPHA="0.75" \
     SENTINEL_TELEMETRY_TTL_SEC="10.0" \
     SENTINEL_HOLD_WINDOW_SEC="30.0" \

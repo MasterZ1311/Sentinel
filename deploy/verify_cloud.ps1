@@ -108,22 +108,30 @@ Assert-Condition ($uiResp.StatusCode -eq 200) "GET / expected 200 HTML, got $($u
 Assert-Condition ($uiResp.Body -match "root" -or $uiResp.Body -match "<!doctype html") "GET / did not return Dashboard SPA HTML"
 Write-Host "[PASS] 2. GET / -> Dashboard SPA HTML served ($($uiResp.Body.Length) bytes)"
 
-# 3. EOP Catalog & Telemetry Snapshot
-$eopsResp = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/eops"
+$AuthHeaders = @{}
+if (-not [string]::IsNullOrWhiteSpace($ControlPlaneToken)) {
+    $AuthHeaders = @{ "X-Control-Plane-Token" = $ControlPlaneToken }
+}
+
+# 3. EOP Catalog, Unified State & Telemetry Snapshot
+$eopsResp = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/eops" -Headers $AuthHeaders
 Assert-Condition ($eopsResp.StatusCode -eq 200) "GET /api/v1/eops expected 200, got $($eopsResp.StatusCode)"
 $eopsRaw = ConvertFrom-Json -InputObject $eopsResp.Body
 $eopsJson = @($eopsRaw)
 Assert-Condition ($eopsJson.Count -ge 4) "Expected >= 4 registered EOPs, got $($eopsJson.Count)"
 
-$snapResp = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/telemetry/snapshot"
+$snapResp = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/telemetry/snapshot" -Headers $AuthHeaders
 Assert-Condition ($snapResp.StatusCode -eq 200) "GET /api/v1/telemetry/snapshot expected 200, got $($snapResp.StatusCode)"
 $snapPayload = $snapResp.Body | ConvertFrom-Json
 $snap = $snapPayload.snapshot
 Assert-Condition ($snap.nodes.Count -ge 4) "Expected >= 4 topology nodes, got $($snap.nodes.Count)"
 Assert-Condition ($snap.spans.Count -ge 2) "Expected >= 2 causal spans, got $($snap.spans.Count)"
-Write-Host "[PASS] 3. GET /api/v1/eops ($($eopsJson.Count) EOPs) & /api/v1/telemetry/snapshot ($($snap.nodes.Count) nodes, $($snap.spans.Count) spans)"
 
-# 4. Unauthenticated Inventory Mutation Must Fail Closed (401)
+$stateResp = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/state" -Headers $AuthHeaders
+Assert-Condition ($stateResp.StatusCode -eq 200) "GET /api/v1/state expected 200, got $($stateResp.StatusCode)"
+Write-Host "[PASS] 3. GET /api/v1/eops ($($eopsJson.Count) EOPs), /api/v1/telemetry/snapshot ($($snap.nodes.Count) nodes), & /api/v1/state"
+
+# 4. Unauthenticated Inventory & Verify Mutations Must Fail Closed (401)
 $unauthInvBody = @{
     asset_id         = "unauth-probe-svc"
     asset_type       = "service"
@@ -132,7 +140,9 @@ $unauthInvBody = @{
 } | ConvertTo-Json -Compress
 $unauthInv = Invoke-HttpProbe -Method "POST" -Url "$BaseUrl/api/v1/inventory" -Body $unauthInvBody
 Assert-Condition ($unauthInv.StatusCode -eq 401) "Unauthenticated POST /api/v1/inventory expected 401, got $($unauthInv.StatusCode)"
-Write-Host "[PASS] 4. Unauthenticated POST /api/v1/inventory -> HTTP 401 (fail-closed)"
+$unauthVerify = Invoke-HttpProbe -Method "POST" -Url "$BaseUrl/api/v1/verify" -Body "{}"
+Assert-Condition ($unauthVerify.StatusCode -eq 401) "Unauthenticated POST /api/v1/verify expected 401, got $($unauthVerify.StatusCode)"
+Write-Host "[PASS] 4. Unauthenticated POST /api/v1/inventory & /api/v1/verify -> HTTP 401 (fail-closed)"
 
 # 5. Optional Prod Demo Guard Check (when ControlPlaneToken is provided)
 if (-not [string]::IsNullOrWhiteSpace($ControlPlaneToken)) {
@@ -188,14 +198,16 @@ $verifySafeReq = @{
     }
 } | ConvertTo-Json -Depth 10 -Compress
 
-$v1 = Invoke-HttpProbe -Method "POST" -Url "$BaseUrl/api/v1/verify" -Headers @{ "Idempotency-Key" = $idempKey } -Body $verifySafeReq
+$v1Headers = $AuthHeaders.Clone()
+$v1Headers["Idempotency-Key"] = $idempKey
+$v1 = Invoke-HttpProbe -Method "POST" -Url "$BaseUrl/api/v1/verify" -Headers $v1Headers -Body $verifySafeReq
 Assert-Condition ($v1.StatusCode -eq 200) "POST /api/v1/verify expected 200, got $($v1.StatusCode): $($v1.Body)"
 $v1Json = $v1.Body | ConvertFrom-Json
 Assert-Condition ($v1Json.status -eq "approved_auto") "Expected approved_auto, got '$($v1Json.status)' ($($v1Json.reasons -join ', '))"
 Assert-Condition ($v1Json.approved_to_execute -eq $true) "Expected approved_to_execute=true"
 Assert-Condition ([double]$v1Json.eval_scorecard.overall_eval_score -eq 1.0) "Expected overall_eval_score=1.0"
 
-$v2 = Invoke-HttpProbe -Method "POST" -Url "$BaseUrl/api/v1/verify" -Headers @{ "Idempotency-Key" = $idempKey } -Body $verifySafeReq
+$v2 = Invoke-HttpProbe -Method "POST" -Url "$BaseUrl/api/v1/verify" -Headers $v1Headers -Body $verifySafeReq
 Assert-Condition ($v2.StatusCode -eq 200) "Idempotent replay expected 200, got $($v2.StatusCode)"
 $v2Json = $v2.Body | ConvertFrom-Json
 Assert-Condition ($v2Json.verdict_id -eq $v1Json.verdict_id) "Idempotency-Key replay returned different verdict_id"
@@ -228,7 +240,7 @@ $verifyPoisonReq = @{
     }
 } | ConvertTo-Json -Depth 10 -Compress
 
-$vp = Invoke-HttpProbe -Method "POST" -Url "$BaseUrl/api/v1/verify" -Body $verifyPoisonReq
+$vp = Invoke-HttpProbe -Method "POST" -Url "$BaseUrl/api/v1/verify" -Headers $AuthHeaders -Body $verifyPoisonReq
 Assert-Condition ($vp.StatusCode -eq 200) "Poison probe /api/v1/verify expected 200 verdict, got $($vp.StatusCode)"
 $vpJson = $vp.Body | ConvertFrom-Json
 Assert-Condition ($vpJson.status -eq "rejected_taint") "Expected rejected_taint on poisoned payload, got '$($vpJson.status)'"
@@ -237,13 +249,13 @@ Assert-Condition ($vpJson.eval_scorecard.taint_integrity_pass -eq $false) "Expec
 Write-Host "[PASS] 7. POST /api/v1/verify AI Oops probe -> $($vpJson.status) (0 execution)"
 
 # 8. PoEM Ledger Integrity & Sec 5.1 Eval Summary
-$ledgerVerify = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/ledger/verify"
+$ledgerVerify = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/ledger/verify" -Headers $AuthHeaders
 Assert-Condition ($ledgerVerify.StatusCode -eq 200) "GET /api/v1/ledger/verify expected 200, got $($ledgerVerify.StatusCode)"
 $lvJson = $ledgerVerify.Body | ConvertFrom-Json
 Assert-Condition ($lvJson.chain_valid -eq $true) "PoEM ledger chain invalid: $($lvJson.errors -join '; ')"
 Assert-Condition ($lvJson.errors.Count -eq 0) "Expected 0 ledger errors"
 
-$evalResp = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/eval-summary"
+$evalResp = Invoke-HttpProbe -Method "GET" -Url "$BaseUrl/api/v1/eval-summary" -Headers $AuthHeaders
 Assert-Condition ($evalResp.StatusCode -eq 200) "GET /api/v1/eval-summary expected 200, got $($evalResp.StatusCode)"
 $evalJson = $evalResp.Body | ConvertFrom-Json
 Assert-Condition ([int]$evalJson.total_evaluated -ge 2) "Expected total_evaluated >= 2, got $($evalJson.total_evaluated)"
