@@ -1,0 +1,41 @@
+appId: io.trivora.sentinel-pcc
+productName: Sentinel-PCC
+copyright: Copyright © 2026 Project Sentinel
+
+directories:
+  output: dist
+  buildResources: resources
+
+files:
+  - src/**/*
+  - resources/**/*
+  - package.json
+
+extraResources:
+  - from: ../dashboard/dist
+    to: dashboard-dist
+
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon.icns
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+    - target: zip
+      arch: [x64, arm64]
+  darkModeSupport: true
+
+win:
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+    - target: portable
+      arch: [x64]
+
+linux:
+  icon: resources/icon.png
+  category: Development
+  target:
+    - target: AppImage
+    - target: deb

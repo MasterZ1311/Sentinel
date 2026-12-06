@@ -75,7 +75,7 @@ def wait_ready(url: str, timeout_sec: float = 10.0) -> None:
     last_err = "uninitialized"
     while time.monotonic() < deadline:
         try:
-            r = httpx.get(url, timeout=0.5)
+            r = httpx.get(url, timeout=0.5, trust_env=False)
             if r.status_code == 200:
                 return
             last_err = f"HTTP {r.status_code}"
@@ -152,18 +152,21 @@ def main() -> int:
             base_url=cp_url,
             headers={"X-Control-Plane-Token": cp_token},
             timeout=10.0,
+            trust_env=False,
         ) as client:
             # Verify token protection on /admin/action and /api/v1/demo/trigger
             unauth = httpx.post(
                 f"{sandbox_url}/admin/action",
                 json={"action_type": "restart_service", "target_id": "orders-service"},
                 timeout=3.0,
+                trust_env=False,
             )
             assert unauth.status_code == 401, f"Expected 401 on unauthenticated /admin/action, got {unauth.status_code}"
             unauth_cp = httpx.post(
                 f"{cp_url}/api/v1/demo/trigger",
                 json={"scenario": "oom_leak", "fast_hold": True},
                 timeout=3.0,
+                trust_env=False,
             )
             assert unauth_cp.status_code == 401, f"Expected 401 on unauthenticated /api/v1/demo/trigger, got {unauth_cp.status_code}"
 

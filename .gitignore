@@ -25,9 +25,12 @@ data/
 *.sqlite3
 *.jsonl
 
-# Node / Ops Dashboard (Wave 1+)
+# Node / Ops Dashboard & Desktop Shell
 node_modules/
 dashboard/dist/
+desktop/node_modules/
+desktop/dist/
+dist/
 npm-debug.log*
 
 # OS / Editor

@@ -1,0 +1,19 @@
+{
+  "name": "sentinel-pcc-desktop",
+  "version": "0.1.0",
+  "description": "Sentinel-PCC Native Desktop Operations Console for Windows, macOS, and Linux",
+  "main": "src/main.cjs",
+  "author": "TRIVORA Project Sentinel",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --config electron-builder.yml",
+    "dist:mac": "electron-builder --mac --config electron-builder.yml",
+    "dist:linux": "electron-builder --linux --config electron-builder.yml",
+    "test": "node --test tests/*.test.cjs"
+  },
+  "devDependencies": {
+    "electron": "^33.3.1",
+    "electron-builder": "^25.1.8"
+  }
+}

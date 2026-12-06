@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Sentinel-PCC
+GenericName=Autonomous Operations Airlock
+Comment=Zero-LLM Trusted Verification Kernel & PoEM Operations Console
+Exec=sentinel-pcc up --open
+Icon=sentinel-pcc
+Terminal=false
+Categories=Development;System;Monitor;
+StartupNotify=true
+StartupWMClass=Sentinel-PCC

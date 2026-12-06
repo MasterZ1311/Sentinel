@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.sentinel-pcc.controlplane</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string>
+    <string>sentinel-pcc</string>
+    <string>serve</string>
+    <string>--host</string>
+    <string>127.0.0.1</string>
+    <string>--port</string>
+    <string>8000</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>SENTINEL_ENV</key>
+    <string>sandbox</string>
+    <key>SENTINEL_SANDBOX_MODE</key>
+    <string>memory</string>
+    <key>SENTINEL_LEDGER_PATH</key>
+    <string>/tmp/sentinel-pcc-poem_ledger.db</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/tmp/sentinel-pcc.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/sentinel-pcc.err.log</string>
+</dict>
+</plist>
