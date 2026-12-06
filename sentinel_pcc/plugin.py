@@ -193,6 +193,31 @@ class PushTelemetryAdapter:
         return None
 
 
+class WebhookNonceReplayGuard:
+    """Bounded TTL cache preventing webhook nonce replay inside the signature skew window."""
+
+    def __init__(self, max_entries: int = 4096) -> None:
+        self._lock = threading.Lock()
+        self._max_entries = max(64, int(max_entries))
+        self._seen: OrderedDict[str, float] = OrderedDict()
+
+    def check_and_record(self, nonce: str, *, now_epoch: float, ttl_sec: int) -> bool:
+        clean = nonce.strip()
+        if not clean:
+            return False
+        with self._lock:
+            expired = [k for k, exp in self._seen.items() if exp <= now_epoch]
+            for k in expired:
+                self._seen.pop(k, None)
+            if clean in self._seen:
+                return False
+            self._seen[clean] = now_epoch + max(1, int(ttl_sec))
+            self._seen.move_to_end(clean)
+            while len(self._seen) > self._max_entries:
+                self._seen.popitem(last=False)
+            return True
+
+
 def verify_webhook_signature(
     headers: dict[str, str],
     raw_body: bytes,
@@ -200,6 +225,7 @@ def verify_webhook_signature(
     *,
     max_skew_sec: int = 300,
     now_epoch: float | None = None,
+    nonce_guard: WebhookNonceReplayGuard | None = None,
 ) -> tuple[bool, str]:
     """Verify replay-bounded X-Sentinel-Timestamp (<=300s) and HMAC-SHA256 webhook signatures."""
     norm_headers = {k.lower(): v for k, v in headers.items()}
@@ -227,6 +253,15 @@ def verify_webhook_signature(
     expected_v2 = f"t={ts_raw},v1=" + hmac.new(secret_bytes, signed_payload, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig_v2, expected_v2):
         return (False, "webhook_signature_v2_mismatch")
+
+    if nonce_guard is not None:
+        try:
+            body_json = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return (False, "invalid_webhook_json")
+        nonce = str(body_json.get("nonce", "") if isinstance(body_json, dict) else "").strip()
+        if not nonce or not nonce_guard.check_and_record(nonce, now_epoch=float(current_ts), ttl_sec=max_skew_sec):
+            return (False, "webhook_nonce_replayed_or_missing")
 
     return (True, "webhook_signature_valid")
 

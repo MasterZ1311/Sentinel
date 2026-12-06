@@ -152,6 +152,7 @@ class AnomalyDetector:
         self._max_tracked_services = 1024
         self._stats: OrderedDict[tuple[str, str], _RollingMetricStats] = OrderedDict()
         self._baseline_shas: OrderedDict[str, str] = OrderedDict(_DEFAULT_GOOD_SHAS)
+        self._pending_sha_streak: dict[str, tuple[str, int]] = {}
 
     def _get_stats(
         self,
@@ -276,6 +277,14 @@ class AnomalyDetector:
                     self.error_rate_threshold,
                     max(zscores["error_rate"], span_z),
                 )
+            if node.healthy_replicas < node.replicas and p99_val <= self.latency_threshold_ms:
+                return (
+                    FaultDomain.TRAFFIC_SPIKE,
+                    "healthy_replicas",
+                    float(node.healthy_replicas),
+                    float(node.replicas),
+                    max(node_max_z, self.zscore_threshold),
+                )
             return (
                 FaultDomain.TRAFFIC_SPIKE,
                 "p99_latency_ms",
@@ -324,8 +333,22 @@ class AnomalyDetector:
                     self._baseline_shas[node.service_id] = node.current_git_sha
                 else:
                     self._baseline_shas.move_to_end(node.service_id)
+                    if (
+                        "bad" not in node.current_git_sha.lower()
+                        and node.current_git_sha != self._baseline_shas[node.service_id]
+                    ):
+                        prev_sha, streak = self._pending_sha_streak.get(node.service_id, ("", 0))
+                        next_streak = (streak + 1) if prev_sha == node.current_git_sha else 1
+                        if next_streak >= 3:
+                            self._baseline_shas[node.service_id] = node.current_git_sha
+                            self._pending_sha_streak.pop(node.service_id, None)
+                        else:
+                            self._pending_sha_streak[node.service_id] = (node.current_git_sha, next_streak)
+                    else:
+                        self._pending_sha_streak.pop(node.service_id, None)
                 while len(self._baseline_shas) > self._max_tracked_services:
-                    self._baseline_shas.popitem(last=False)
+                    evicted_sid, _ = self._baseline_shas.popitem(last=False)
+                    self._pending_sha_streak.pop(evicted_sid, None)
                 continue
 
             domain, mkey, mval, threshold, dom_z = finding

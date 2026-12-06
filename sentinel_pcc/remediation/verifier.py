@@ -258,11 +258,13 @@ def verify_recovery_and_guard(
     last_reasons: list[str] = []
     last_metrics: dict[str, float] = {}
     last_ds_checks: dict[str, float] = {}
+    consecutive_scrape_errors = 0
 
-    try:
-        while True:
+    while True:
+        try:
             snap = _fetch_snapshot(telemetry_source)
             poll_count += 1
+            consecutive_scrape_errors = 0
             last_ok, last_reasons, last_metrics, last_ds_checks = _evaluate_snapshot(
                 intent, snap, baseline_snapshot=baseline_snapshot
             )
@@ -271,15 +273,18 @@ def verify_recovery_and_guard(
             elif saw_healthy and not regressed_after_healthy:
                 regressed_after_healthy = True
                 regression_reasons = list(last_reasons)
-
-            elapsed = time.monotonic() - t_start
-            if elapsed >= window:
+        except Exception as exc:
+            consecutive_scrape_errors += 1
+            last_ok = False
+            last_reasons = [f"telemetry_scrape_error:{type(exc).__name__}:{exc}"]
+            if consecutive_scrape_errors >= 2:
                 break
-            remaining = window - elapsed
-            time.sleep(min(interval, remaining))
-    except Exception as exc:
-        last_ok = False
-        last_reasons = [f"telemetry_scrape_error:{type(exc).__name__}:{exc}"]
+
+        elapsed = time.monotonic() - t_start
+        if elapsed >= window:
+            break
+        remaining = window - elapsed
+        time.sleep(min(interval, remaining))
 
     passed = last_ok and not regressed_after_healthy
     active_ledger = ledger or actuator.ledger

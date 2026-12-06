@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -17,6 +18,7 @@ from sentinel_pcc.contracts import PoEMLedgerEntry
 from sentinel_pcc.db import acquire_sqlite, release_sqlite
 
 GENESIS_HMAC = "0" * 64
+_logger = logging.getLogger(__name__)
 
 
 class PoEMLedger:
@@ -53,6 +55,7 @@ class PoEMLedger:
         self._verified_up_to_hmac: str = GENESIS_HMAC
         self._verified_total_changes: int = -1
         self._verified_data_version: int = -1
+        self._checkpoint_lock = threading.Lock()
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -214,6 +217,9 @@ class PoEMLedger:
                 self._verified_up_to_seq > 0
                 and self._conn.total_changes == self._verified_total_changes
             )
+            in_tx = self._conn.in_transaction
+            if self.db_path != ":memory:" and not in_tx:
+                self._conn.execute("BEGIN IMMEDIATE")
             cur = self._conn.execute(
                 "SELECT seq, entry_hmac FROM poem_ledger ORDER BY seq DESC LIMIT 1"
             )
@@ -235,12 +241,14 @@ class PoEMLedger:
             self._conn.commit()
             if cache_clean:
                 self._verified_total_changes = self._conn.total_changes
-            self._anchor_checkpoint_if_configured(
-                seq=next_seq,
-                timestamp_iso=ts_iso,
-                incident_id=incident_id,
-                entry_hmac=entry_hmac,
-            )
+
+        # Run checkpoint anchoring outside the SQLite lock so S3/KMS network I/O never stalls readers/writers.
+        self._anchor_checkpoint_if_configured(
+            seq=next_seq,
+            timestamp_iso=ts_iso,
+            incident_id=incident_id,
+            entry_hmac=entry_hmac,
+        )
 
         return PoEMLedgerEntry(
             seq=next_seq,
@@ -282,15 +290,16 @@ class PoEMLedger:
             "checkpoint_digest_sha256": hashlib.sha256(canonical_body).hexdigest(),
             "asymmetric_sig": sig,
         }
-        if self._checkpoint_dir is not None:
-            self._checkpoint_dir.mkdir(parents=True, exist_ok=True)
-            ckpt_file = self._checkpoint_dir / "poem_checkpoints.jsonl"
-            with ckpt_file.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n")
-        if self._checkpoint_exporter is not None:
-            self._checkpoint_exporter(record)
-        if self._s3_bucket is not None:
-            self._upload_s3_worm_checkpoint(seq, record)
+        with self._checkpoint_lock:
+            if self._checkpoint_dir is not None:
+                self._checkpoint_dir.mkdir(parents=True, exist_ok=True)
+                ckpt_file = self._checkpoint_dir / "poem_checkpoints.jsonl"
+                with ckpt_file.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n")
+            if self._checkpoint_exporter is not None:
+                self._checkpoint_exporter(record)
+            if self._s3_bucket is not None:
+                self._upload_s3_worm_checkpoint(seq, record)
 
     def _sign_checkpoint_bytes(self, canonical_body: bytes) -> str:
         if self._checkpoint_signer is not None:
@@ -358,10 +367,11 @@ class PoEMLedger:
         if self._checkpoint_dir is None:
             return []
         ckpt_file = self._checkpoint_dir / "poem_checkpoints.jsonl"
-        if not ckpt_file.is_file():
-            return []
+        with self._checkpoint_lock:
+            if not ckpt_file.is_file():
+                return []
+            lines = ckpt_file.read_text(encoding="utf-8").splitlines()
         ckpt_errors: list[str] = []
-        lines = ckpt_file.read_text(encoding="utf-8").splitlines()
         max_row = self._conn.execute("SELECT COALESCE(MAX(seq), 0) FROM poem_ledger").fetchone()
         ledger_max_seq = int(max_row[0]) if max_row else 0
         for line_no, raw in enumerate(lines, 1):

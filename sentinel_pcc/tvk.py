@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import threading
 import time
 import uuid
@@ -35,6 +36,9 @@ from sentinel_pcc.taint import (
     validate_taint_and_inventory,
     verify_causal_path,
 )
+
+
+_logger = logging.getLogger(__name__)
 
 
 def _default_dry_run(_intent: RemediationIntent) -> tuple[bool, str]:
@@ -168,8 +172,8 @@ class TrustedVerificationKernel:
         for hook in self.registry.eval_hooks():
             try:
                 hook.on_verdict(verdict, bundle)
-            except Exception:
-                pass
+            except Exception as exc:
+                _logger.warning("EvalHook %s failed: %s", type(hook).__name__, exc)
 
         return verdict
 

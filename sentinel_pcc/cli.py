@@ -32,6 +32,7 @@ _SUBCOMMANDS = (
     "verify-ledger",
     "simulate",
     "sign-hitl",
+    "hitl",
     "gameday",
     "completion",
     "install-launcher",
@@ -148,31 +149,44 @@ def run_doctor(config_path: str | None = None) -> dict[str, Any]:
         cfg = SentinelConfig.from_yaml(config_path)
 
     env_name = (os.getenv("SENTINEL_ENV") or (cfg.environment if cfg else "sandbox")).lower()
+    min_hmac_len = 32 if env_name == "prod" else 16
     hmac_val = _read_env_or_file("SENTINEL_HMAC_SECRET", "SENTINEL_HMAC_SECRET_FILE")
-    hmac_ok = bool(hmac_val and hmac_val != _DEFAULT_HMAC_SECRET and len(hmac_val) >= 16)
+    hmac_ok = bool(hmac_val and hmac_val != _DEFAULT_HMAC_SECRET and len(hmac_val) >= min_hmac_len)
     checks.append(
         {
             "check": "hmac_secret_strength",
             "weight": 20,
             "passed": hmac_ok,
-            "detail": "Strong non-default HMAC secret configured"
+            "detail": f"Strong non-default HMAC secret configured (>={min_hmac_len} chars)"
             if hmac_ok
-            else "Set SENTINEL_HMAC_SECRET (or *_FILE) >= 16 chars before staging/prod",
+            else f"Set SENTINEL_HMAC_SECRET (or *_FILE) >= {min_hmac_len} chars before {env_name or 'staging/prod'}",
         }
     )
 
     cp_tok = _read_env_or_file("SENTINEL_CONTROL_PLANE_TOKEN", "SENTINEL_CONTROL_PLANE_TOKEN_FILE")
     ing_tok = _read_env_or_file("SENTINEL_INGEST_TOKEN", "SENTINEL_INGEST_TOKEN_FILE")
     app_tok = _read_env_or_file("SENTINEL_APPROVER_TOKEN", "SENTINEL_APPROVER_TOKEN_FILE")
-    split_ok = bool(cp_tok and ing_tok and app_tok and len({cp_tok, ing_tok, app_tok}) == 3)
+    min_tok_len = 16 if env_name == "prod" else 1
+    toks_valid = all(len(t) >= min_tok_len for t in (cp_tok, ing_tok, app_tok)) and len({cp_tok, ing_tok, app_tok}) == 3
+    read_auth_raw = os.getenv("SENTINEL_REQUIRE_AUTH_FOR_READS", "").strip().lower()
+    read_auth_ok = (
+        (env_name == "prod" and read_auth_raw not in ("0", "false", "no"))
+        or (env_name == "staging" and read_auth_raw in ("1", "true", "yes"))
+        or (env_name not in ("prod", "staging"))
+    )
+    split_ok = bool(toks_valid and read_auth_ok)
     checks.append(
         {
             "check": "split_auth_scopes",
             "weight": 20,
             "passed": split_ok,
-            "detail": "Distinct CONTROL_PLANE, INGEST, and APPROVER bearer scopes configured"
+            "detail": "Distinct CONTROL_PLANE, INGEST, and APPROVER bearer scopes & read auth configured"
             if split_ok
-            else "Configure separate SENTINEL_CONTROL_PLANE_TOKEN, SENTINEL_INGEST_TOKEN, and SENTINEL_APPROVER_TOKEN",
+            else (
+                "Enable SENTINEL_REQUIRE_AUTH_FOR_READS=true in staging or remove false override in prod"
+                if toks_valid and not read_auth_ok
+                else f"Configure separate SENTINEL_CONTROL_PLANE_TOKEN, SENTINEL_INGEST_TOKEN, and SENTINEL_APPROVER_TOKEN (>={min_tok_len} chars)"
+            ),
         }
     )
 
@@ -396,6 +410,7 @@ def render_shell_completion(shell: str) -> str:
             "    'verify-ledger:Verify PoEM SQLite HMAC chain'\n"
             "    'simulate:Non-mutating What-If check across 5 TVK gates'\n"
             "    'sign-hitl:Sign operator HITL approval token'\n"
+            "    'hitl:Approve or reject a pending HITL remediation'\n"
             "    'gameday:Run bounded Chaos GameDay experiment'\n"
             "    'completion:Generate shell completion scripts'\n"
             "    'install-launcher:Install OS desktop/menu app launcher'\n"
@@ -556,6 +571,20 @@ def _wait_http_ok(url: str, timeout_sec: float = 15.0, proc: subprocess.Popen[An
     return False
 
 
+def _is_sentinel_healthy(host: str, port: int) -> bool:
+    import httpx
+
+    connect_host = _client_host(host)
+    try:
+        resp = httpx.get(f"http://{connect_host}:{port}/health", timeout=0.8, trust_env=False)
+        if resp.status_code != 200:
+            return False
+        data = resp.json()
+        return isinstance(data, dict) and data.get("status") == "ok"
+    except Exception:
+        return False
+
+
 def _port_open(host: str, port: int) -> bool:
     connect_host = _client_host(host)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -569,7 +598,6 @@ def _run_up(args: argparse.Namespace) -> int:
     env["PYTHONPATH"] = str(repo) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     env.setdefault("SENTINEL_ENV", "sandbox")
     env.setdefault("SENTINEL_LLM_PROVIDER", "deterministic")
-    env.setdefault("SENTINEL_SANDBOX_MODE", "live")
     env.setdefault("SENTINEL_SANDBOX_TOKEN", "dev-sandbox-token")
     env.setdefault("SENTINEL_LEDGER_PATH", str(Path.home() / ".sentinel-pcc" / "poem_ledger.db"))
     if args.config:
@@ -581,37 +609,57 @@ def _run_up(args: argparse.Namespace) -> int:
     procs: list[subprocess.Popen[Any]] = []
 
     try:
-        if not args.no_sandbox and env.get("SENTINEL_SANDBOX_MODE") == "http":
-            env["SENTINEL_TARGET_BASE_URL"] = sb_url
-            if not _port_open(probe_host, args.sandbox_port):
-                p_sb = subprocess.Popen(
-                    [
-                        sys.executable,
-                        "-m",
-                        "uvicorn",
-                        "sandbox.target_app:app",
-                        "--host",
-                        args.host,
-                        "--port",
-                        str(args.sandbox_port),
-                        "--log-level",
-                        "warning",
-                    ],
-                    cwd=str(repo),
-                    env=env,
-                )
-                procs.append(p_sb)
-                if not _wait_http_ok(f"{sb_url}/health", timeout_sec=12.0, proc=p_sb):
-                    print(f"Error: Target sandbox failed to become healthy at {sb_url}", file=sys.stderr)
-                    return 1
+        if args.no_sandbox:
+            env["SENTINEL_SANDBOX_MODE"] = "memory"
         else:
-            env.setdefault("SENTINEL_SANDBOX_MODE", "memory")
+            raw_sb_mode = env.get("SENTINEL_SANDBOX_MODE", "").strip().lower()
+            if args.sandbox_port != 8010 and not raw_sb_mode:
+                env["SENTINEL_SANDBOX_MODE"] = "http"
+            else:
+                env.setdefault("SENTINEL_SANDBOX_MODE", "live")
+            if env.get("SENTINEL_SANDBOX_MODE") == "http":
+                env["SENTINEL_TARGET_BASE_URL"] = sb_url
+                if _is_sentinel_healthy(probe_host, args.sandbox_port):
+                    pass
+                elif _port_open(probe_host, args.sandbox_port):
+                    print(
+                        f"Error: sandbox port {args.sandbox_port} on {probe_host} is already occupied by another process.",
+                        file=sys.stderr,
+                    )
+                    return 1
+                else:
+                    p_sb = subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-m",
+                            "uvicorn",
+                            "sandbox.target_app:app",
+                            "--host",
+                            args.host,
+                            "--port",
+                            str(args.sandbox_port),
+                            "--log-level",
+                            "warning",
+                        ],
+                        cwd=str(repo),
+                        env=env,
+                    )
+                    procs.append(p_sb)
+                    if not _wait_http_ok(f"{sb_url}/health", timeout_sec=12.0, proc=p_sb):
+                        print(f"Error: Target sandbox failed to become healthy at {sb_url}", file=sys.stderr)
+                        return 1
 
-        if _port_open(probe_host, args.port):
+        if _is_sentinel_healthy(probe_host, args.port):
             print(f"Sentinel-PCC Control Plane already listening at {cp_url}")
             if args.open or args.app:
                 open_console_window(cp_url, browser_only=args.browser)
             return 0
+        if _port_open(probe_host, args.port):
+            print(
+                f"Error: control plane port {args.port} on {probe_host} is already in use by another process.",
+                file=sys.stderr,
+            )
+            return 1
 
         p_cp = subprocess.Popen(
             [
@@ -684,6 +732,7 @@ def main(argv: list[str] | None = None) -> int:
     p_status = sub.add_parser("status", help="Inspect live Sentinel-PCC control plane health & PoEM chain")
     p_status.add_argument("--url", default="http://127.0.0.1:8000", help="Target Sentinel-PCC URL")
     p_status.add_argument("--token", default=None, help="Optional X-Control-Plane-Token")
+    p_status.add_argument("--strict", action="store_true", help="Exit non-zero if PoEM chain verification requires auth")
     p_status.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
 
     p_init = sub.add_parser("init", help="Generate a starter sentinel.yaml configuration file")
@@ -703,7 +752,7 @@ def main(argv: list[str] | None = None) -> int:
     p_doc.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
 
     p_vled = sub.add_parser("verify-ledger", help="Cryptographically verify PoEM SQLite chain & WORM checkpoints")
-    p_vled.add_argument("--db", default="./data/poem_ledger.db", help="Path to PoEM SQLite ledger")
+    p_vled.add_argument("--db", default=None, help="Path to PoEM SQLite ledger (auto-detects local stores when omitted)")
     p_vled.add_argument("--checkpoint-dir", default=None, help="Optional external checkpoint directory")
     p_vled.add_argument("--hmac-secret", default=None, help="Override HMAC secret")
     p_vled.add_argument("--hmac-env", default="SENTINEL_HMAC_SECRET", help="Env var holding HMAC secret")
@@ -742,6 +791,18 @@ def main(argv: list[str] | None = None) -> int:
     p_sign.add_argument("--hmac-env", default="SENTINEL_HMAC_SECRET", help="Env var holding root HMAC secret")
     p_sign.add_argument("--raw-secret", action="store_true", help="Sign with raw secret instead of sentinel-hitl-v1 derivation")
 
+    p_hitl = sub.add_parser("hitl", help="Approve or reject a pending HITL incident against a running control plane")
+    p_hitl.add_argument("action", choices=["approve", "reject"], help="HITL decision")
+    p_hitl.add_argument("--verdict-id", required=True, help="Target verdict_id (vrd-...)")
+    p_hitl.add_argument("--operator", default="sre-oncall", help="Operator identifier")
+    p_hitl.add_argument("--reason", default="Operator vetoed via CLI", help="Rejection reason (reject only)")
+    p_hitl.add_argument("--url", default="http://127.0.0.1:8000", help="Control plane base URL")
+    p_hitl.add_argument("--token", default=None, help="Optional X-Control-Plane-Token")
+    p_hitl.add_argument("--mfa-code", default=None, help="Optional TOTP MFA code (X-MFA-Code)")
+    p_hitl.add_argument("--hitl-token", default=None, help="Optional pre-signed HITL HMAC token")
+    p_hitl.add_argument("--fast-hold", action="store_true", help="Use fast hold verification window")
+    p_hitl.add_argument("--json", action="store_true", help="Emit JSON output")
+
     p_gd = sub.add_parser("gameday", help="Run bounded Chaos GameDay experiment with blast-radius & abort checks")
     p_gd.add_argument("--target", default="orders-service", help="Target service_id")
     p_gd.add_argument(
@@ -776,7 +837,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "status":
-            tok = args.token or _read_env_or_file("SENTINEL_CONTROL_PLANE_TOKEN", "SENTINEL_CONTROL_PLANE_TOKEN_FILE")
+            tok = (
+                args.token
+                if args.token is not None
+                else _read_env_or_file("SENTINEL_CONTROL_PLANE_TOKEN", "SENTINEL_CONTROL_PLANE_TOKEN_FILE")
+            )
             try:
                 status_out = _probe_live_status(args.url, token=tok)
             except Exception as exc:
@@ -793,13 +858,16 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             lv = status_out.get("ledger_verify")
             if lv is None:
-                chain_ok = True
+                chain_ok = not bool(args.strict)
+                status_out["chain_status"] = "unverified_auth_required"
                 chain_text = "auth required (pass --token)"
             elif lv.get("chain_valid"):
                 chain_ok = True
+                status_out["chain_status"] = "verified"
                 chain_text = "verified"
             else:
                 chain_ok = False
+                status_out["chain_status"] = "tamper_alert"
                 chain_text = _style("TAMPER ALERT", "31")
             h = status_out["health"]
             human = [
@@ -870,9 +938,37 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "verify-ledger":
             from sentinel_pcc.ledger import PoEMLedger
 
+            if args.db:
+                db_candidate = Path(args.db)
+            else:
+                env_db = os.getenv("SENTINEL_LEDGER_PATH", "").strip()
+                candidates = [
+                    *( [Path(env_db)] if env_db else [] ),
+                    Path("./data/poem_ledger.db"),
+                    Path.home() / ".sentinel-pcc" / "poem_ledger.db",
+                ]
+                local_app = os.getenv("LOCALAPPDATA", "").strip()
+                if local_app:
+                    candidates.append(Path(local_app) / "Sentinel-PCC" / "poem_ledger.db")
+                db_candidate = next((c for c in candidates if c.is_file()), candidates[0])
+
+            if not db_candidate.is_file():
+                err_out = {
+                    "db_path": str(db_candidate),
+                    "entry_count": 0,
+                    "chain_valid": False,
+                    "errors": [f"ledger_file_not_found:{db_candidate}"],
+                }
+                _emit_output(
+                    err_out,
+                    as_json=args.json,
+                    human_lines=[f"PoEM Ledger not found at {db_candidate} (pass --db PATH)."],
+                )
+                return 2
+
             secret = _resolve_hmac_secret(args.hmac_secret, args.hmac_env)
             ledger = PoEMLedger(
-                db_path=args.db,
+                db_path=str(db_candidate),
                 hmac_secret=secret,
                 checkpoint_dir=args.checkpoint_dir or os.getenv("SENTINEL_CHECKPOINT_DIR"),
             )
@@ -882,7 +978,7 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 ledger.close()
             out = {
-                "db_path": str(args.db),
+                "db_path": str(db_candidate),
                 "entry_count": len(entries),
                 "chain_valid": valid,
                 "errors": errors,
@@ -924,6 +1020,52 @@ def main(argv: list[str] | None = None) -> int:
                     indent=2,
                 )
             )
+            return 0
+
+        if args.command == "hitl":
+            import httpx
+
+            base_url = _validate_http_url(args.url)
+            tok = (
+                args.token
+                or _read_env_or_file("SENTINEL_APPROVER_TOKEN", "SENTINEL_APPROVER_TOKEN_FILE")
+                or _read_env_or_file("SENTINEL_CONTROL_PLANE_TOKEN", "SENTINEL_CONTROL_PLANE_TOKEN_FILE")
+            )
+            headers: dict[str, str] = {}
+            if tok:
+                headers["X-Control-Plane-Token"] = tok
+            if args.mfa_code:
+                headers["X-MFA-Code"] = args.mfa_code
+            path = (
+                f"/api/v1/incidents/{urllib.parse.quote(args.verdict_id, safe='')}/approve"
+                if args.action == "approve"
+                else f"/api/v1/incidents/{urllib.parse.quote(args.verdict_id, safe='')}/reject"
+            )
+            body: dict[str, Any] = (
+                {"operator": args.operator, "fast_hold": bool(args.fast_hold)}
+                if args.action == "approve"
+                else {"operator": args.operator, "reason": args.reason}
+            )
+            if args.action == "approve" and args.hitl_token:
+                body["hitl_token"] = args.hitl_token
+            timeout = 25.0 if args.fast_hold else 75.0
+            with httpx.Client(base_url=base_url, timeout=timeout, trust_env=False) as client:
+                resp = client.post(path, json=body, headers=headers)
+            try:
+                payload = resp.json()
+            except Exception:
+                payload = {"status_code": resp.status_code, "detail": resp.text}
+            if resp.status_code >= 400:
+                _emit_output(
+                    payload if isinstance(payload, dict) else {"detail": payload},
+                    as_json=args.json,
+                    human_lines=[f"HITL {args.action} failed (HTTP {resp.status_code}): {payload}"],
+                )
+                return 1
+            lines = [
+                f"HITL {args.action}: {payload.get('incident_id', args.verdict_id)} -> {payload.get('execution_status', 'ok')}"
+            ]
+            _emit_output(payload, as_json=args.json, human_lines=lines)
             return 0
 
         if args.command == "gameday":

@@ -201,7 +201,6 @@ def normalize_simple_metrics_payload(payload: dict[str, Any] | list[dict[str, An
             active_connections=_safe_int(item.get("active_connections", 20), default=20, minimum=0),
             max_connections=_safe_int(item.get("max_connections", 200), default=200, minimum=1),
             current_git_sha=str(item.get("current_git_sha") or item.get("git_sha") or "main")[:64],
-            shed_pct=_clamp01(item.get("shed_pct", 0.0), default=0.0),
         )
         nodes.append(node)
         for dep in item.get("depends_on") or item.get("targets") or []:
@@ -331,7 +330,6 @@ def normalize_alertmanager_payload(payload: dict[str, Any]) -> TelemetrySnapshot
             active_connections=_safe_int(info.get("active_connections", 25), default=25, minimum=0),
             max_connections=_safe_int(info.get("max_connections", 200), default=200, minimum=1),
             current_git_sha=str(info.get("current_git_sha") or "main")[:64],
-            shed_pct=_clamp01(info.get("shed_pct", 0.0), default=0.0),
         )
         for svc_id, info in nodes_map.items()
     ]

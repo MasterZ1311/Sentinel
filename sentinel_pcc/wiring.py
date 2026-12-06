@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -75,6 +76,7 @@ if TYPE_CHECKING:
     from sentinel_pcc.app import KernelState
 
 _DEFAULT_EOPS_PATH = Path(__file__).resolve().parent.parent / "eops" / "starter_eops.yaml"
+_logger = logging.getLogger(__name__)
 
 
 class DemoTriggerRequest(BaseModel):
@@ -144,8 +146,8 @@ class SimulateRequest(BaseModel):
     fault_domain: FaultDomain = FaultDomain.OOM_LEAK
     eop_id: str | None = Field(default=None, max_length=64)
     target_git_sha: str | None = Field(default=None, max_length=64)
-    replica_delta: int = Field(default=0, ge=-50, le=50)
-    shed_pct: float = Field(default=0.0, ge=0.0, le=1.0)
+    replica_delta: int = Field(default=0, ge=-4, le=10)
+    shed_pct: float = Field(default=0.0, ge=0.0, le=0.5)
     estimated_load_shift_pct: float | None = Field(default=None, ge=0.0, le=1.0)
     summary: str = Field(
         default="Operator What-If simulation against current live telemetry.",
@@ -254,17 +256,34 @@ class ControlPlaneOrchestrator:
                     (_MAX_INCIDENTS,),
                 ).fetchall()
             restored_evals: list[EvalScorecard] = []
+            interrupted_records: list[dict[str, Any]] = []
             for (payload_json,) in reversed(rows):
                 try:
                     rec = json.loads(payload_json)
                     inc_id = str(rec["incident_id"])
                     vrd_id = str(rec["verdict"]["verdict_id"])
+                    if rec.get("execution_status") == _ACTIVE_HOLD_STATUS:
+                        rec["execution_status"] = "execution_failed"
+                        if isinstance(rec.get("verdict"), dict):
+                            reasons = list(rec["verdict"].get("reasons") or [])
+                            reasons.append("hold_verification_interrupted_by_restart")
+                            rec["verdict"]["reasons"] = reasons
+                        interrupted_records.append(rec)
                     self._incidents[inc_id] = rec
                     self._by_verdict_id[vrd_id] = inc_id
                     self._incident_order.append(inc_id)
                     restored_evals.append(EvalScorecard.model_validate(rec["verdict"]["eval_scorecard"]))
-                except Exception:
+                except Exception as exc:
+                    _logger.warning("Failed to hydrate incident dossier from SQLite: %s", exc)
                     continue
+            if interrupted_records and self._conn is not None:
+                with self._db_lock:
+                    for irec in interrupted_records:
+                        self._conn.execute(
+                            "UPDATE incident_dossiers SET payload_json = ? WHERE incident_id = ?",
+                            (json.dumps(irec, default=str), str(irec["incident_id"])),
+                        )
+                    self._conn.commit()
             if restored_evals and self.kernel.tvk.eval_summary()["total_evaluated"] == 0:
                 self.kernel.tvk.hydrate_eval_history(restored_evals)
 
@@ -300,8 +319,8 @@ class ControlPlaneOrchestrator:
                 while not self._monitor_stop.is_set():
                     try:
                         self.scan_and_heal_once(blocking=False)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        _logger.warning("Autonomous monitor scan iteration failed: %s", exc)
                     if self._monitor_stop.wait(timeout=self.monitor_interval_sec):
                         break
 
@@ -538,14 +557,14 @@ class ControlPlaneOrchestrator:
                 ]
                 for k in expired_keys:
                     self._auto_cooldowns.pop(k, None)
-                self._auto_cooldowns[fingerprint] = now_done
+                self._auto_cooldowns[fresh_fp] = now_done
                 if self._conn is not None:
                     with self._db_lock:
                         expires_at = time.time() + self.monitor_cooldown_sec
                         self._conn.execute(
                             "INSERT INTO monitor_cooldowns (fingerprint, expires_at_epoch) VALUES (?, ?) "
                             "ON CONFLICT(fingerprint) DO UPDATE SET expires_at_epoch=excluded.expires_at_epoch",
-                            (fingerprint, expires_at),
+                            (fresh_fp, expires_at),
                         )
                         self._conn.execute(
                             "DELETE FROM monitor_cooldowns WHERE expires_at_epoch <= ?",
@@ -608,236 +627,6 @@ class ControlPlaneOrchestrator:
             },
         )
         return self._store_incident(record)
-
-    def _record_shadow_verification(
-        self,
-        *,
-        inc_id: str,
-        bundle: CausalProofBundle,
-        verdict: VerificationVerdict,
-        dry_msg: str,
-    ) -> HoldWindowResult:
-        self.kernel.ledger.append_step(
-            incident_id=inc_id,
-            event_type="shadow_verified",
-            cpb_payload=f"{verdict.verdict_id}:{bundle.intent.action_type.value}:{bundle.intent.target_id}:{dry_msg}",
-            verdict_status="shadow_verified",
-        )
-        hold_res = HoldWindowResult(
-            passed=True,
-            status="recovered",
-            incident_id=inc_id,
-            target_id=bundle.intent.target_id,
-            hold_window_sec=0.0,
-            poll_count=0,
-            rollback_triggered=False,
-            rollback_ok=False,
-            summary=f"Shadow audit mode: verified via TVK & dry-run without mutating live infrastructure ({dry_msg}).",
-        )
-        self.dora_hook.record_recovery_outcome(
-            inc_id,
-            {"status": "shadow_verified", "passed": True, "summary": hold_res.summary},
-        )
-        return hold_res
-
-    def simulate_remediation(self, req: SimulateRequest) -> dict[str, Any]:
-        """Run a non-mutating What-If check across all 5 TVK gates against current telemetry."""
-        live_snap = self.telemetry.fetch_snapshot()
-        now = utc_now()
-        sim_snap = live_snap.model_copy(deep=True)
-        if req.refresh_timestamp:
-            sim_snap = sim_snap.model_copy(update={"captured_at": now})
-
-        target_node = next((n for n in sim_snap.nodes if n.service_id == req.target_id), None)
-        resolved_eop_id = req.eop_id
-        if not resolved_eop_id:
-            matching_eop = next(
-                (e.eop_id for e in self.kernel.registry.list_eops() if e.fault_domain == req.fault_domain),
-                "EOP-OOM-CLAMP",
-            )
-            resolved_eop_id = matching_eop
-
-        existing_spans = [sp for sp in sim_snap.spans if sp.service_id == req.target_id]
-        anomalous_target = [sp for sp in existing_spans if abs(sp.anomaly_zscore) >= 2.0]
-        spans = list(sim_snap.spans)
-        if anomalous_target:
-            root_span = anomalous_target[0]
-        elif req.synthetic_anomaly:
-            root_span = CausalSpan(
-                span_id=f"sp-sim-root-{uuid.uuid4().hex[:6]}",
-                parent_span_id=None,
-                service_id=req.target_id,
-                timestamp=(sim_snap.captured_at - timedelta(seconds=2)),
-                metric_key=f"{req.target_id}.mem_util"
-                if req.fault_domain == FaultDomain.OOM_LEAK
-                else f"{req.target_id}.error_rate",
-                metric_value=0.91 if req.fault_domain == FaultDomain.OOM_LEAK else 0.08,
-                anomaly_zscore=4.2,
-            )
-            spans.insert(0, root_span)
-        elif existing_spans:
-            root_span = existing_spans[0]
-        else:
-            root_span = CausalSpan(
-                span_id=f"sp-sim-base-{uuid.uuid4().hex[:6]}",
-                parent_span_id=None,
-                service_id=req.target_id,
-                timestamp=(sim_snap.captured_at - timedelta(seconds=1)),
-                metric_key=f"{req.target_id}.p99_ms",
-                metric_value=50.0,
-                anomaly_zscore=0.3,
-            )
-            spans.insert(0, root_span)
-
-        # Propagate fault along a directed outgoing edge (root=target_id -> downstream symptom)
-        # so causal reachability and path endpoint invariants always agree.
-        outgoing_edge = next((e for e in sim_snap.edges if e.source == req.target_id), None)
-        if outgoing_edge is not None:
-            symp_svc = outgoing_edge.target
-            symp_span = next(
-                (
-                    sp
-                    for sp in spans
-                    if sp.service_id == symp_svc
-                    and abs(sp.anomaly_zscore) >= 1.5
-                    and sp.timestamp >= root_span.timestamp
-                ),
-                None,
-            )
-            if symp_span is None and req.synthetic_anomaly:
-                symp_ts = min(sim_snap.captured_at, root_span.timestamp + timedelta(seconds=1))
-                symp_span = CausalSpan(
-                    span_id=f"sp-sim-symp-{uuid.uuid4().hex[:6]}",
-                    parent_span_id=root_span.span_id,
-                    service_id=symp_svc,
-                    timestamp=symp_ts,
-                    metric_key=f"{symp_svc}.p99_ms",
-                    metric_value=310.0,
-                    anomaly_zscore=3.4,
-                )
-                spans.append(symp_span)
-            if symp_span is not None:
-                causal_path = [req.target_id, symp_svc]
-                cited_spans = [root_span.span_id, symp_span.span_id]
-                cited_keys = list(dict.fromkeys([root_span.metric_key, symp_span.metric_key]))
-            else:
-                symp_svc = req.target_id
-                causal_path = [req.target_id]
-                cited_spans = [root_span.span_id]
-                cited_keys = [root_span.metric_key]
-        else:
-            symp_svc = req.target_id
-            causal_path = [req.target_id]
-            cited_spans = [root_span.span_id]
-            cited_keys = [root_span.metric_key]
-
-        if req.synthetic_anomaly or len(spans) != len(sim_snap.spans):
-            sim_snap = sim_snap.model_copy(update={"spans": spans})
-
-        resolved_sha = req.target_git_sha
-        if resolved_sha is None and target_node is not None:
-            resolved_sha = target_node.current_git_sha
-
-        est_shift = req.estimated_load_shift_pct
-        if est_shift is None:
-            if req.action_type == ActionType.RESTART_SERVICE and target_node is not None:
-                est_shift = round(min(1.0, 1.0 / max(1, target_node.replicas)), 3)
-            elif req.action_type in (ActionType.SHED_NONCRITICAL, ActionType.THROTTLE_POOL):
-                est_shift = req.shed_pct or 0.2
-            else:
-                est_shift = 0.2
-
-        sim_inc_id = f"sim-{uuid.uuid4().hex[:8]}"
-        bundle = CausalProofBundle(
-            incident_id=sim_inc_id,
-            fault_domain=req.fault_domain,
-            root_service_id=req.target_id,
-            symptom_service_id=symp_svc,
-            causal_path=causal_path,
-            cited_span_ids=cited_spans,
-            cited_metric_keys=cited_keys,
-            summary=req.summary,
-            intent=RemediationIntent(
-                target_id=req.target_id,
-                eop_id=resolved_eop_id,
-                action_type=req.action_type,
-                target_git_sha=resolved_sha,
-                replica_delta=req.replica_delta,
-                shed_pct=req.shed_pct,
-                estimated_load_shift_pct=est_shift,
-                pre_signed_rollback_token=f"rbk-sim-{sim_inc_id[-6:]}",
-            ),
-            ai_model="what-if-simulator-v1",
-            retry_count=0,
-        )
-
-        sim_result = self.kernel.tvk.simulate(
-            bundle,
-            sim_snap,
-            now_ts=now,
-            dry_run_checker=lambda intent: self.actuator.dry_run(
-                intent, incident_id=sim_inc_id, record_ledger=False
-            ),
-        )
-        return {
-            **sim_result,
-            "shadow_mode": self.shadow_mode,
-            "simulated_bundle": bundle.model_dump(mode="json"),
-            "target_snapshot": {
-                "snapshot_id": sim_snap.snapshot_id,
-                "captured_at": sim_snap.captured_at.isoformat(),
-                "node_count": len(sim_snap.nodes),
-            },
-        }
-
-    def run_chaos_experiment(self, spec: ChaosExperimentSpec) -> dict[str, Any]:
-        """Run a bounded Chaos GameDay experiment with automatic abort criteria & rollback."""
-        runner = ChaosGameDayRunner(self.telemetry, self.kernel.ledger, self.slo_engine)
-        heal_cb = (
-            (lambda: self.scan_and_heal_once(fast_hold=True, blocking=True, async_hold=False))
-            if spec.auto_remediate
-            else None
-        )
-        with self._scenario_lock:
-            result = runner.run(spec, heal_callback=heal_cb)
-        with self._state_lock:
-            self._chaos_history.appendleft(result)
-        return result
-
-    def list_chaos_experiments(self) -> list[dict[str, Any]]:
-        with self._state_lock:
-            return list(self._chaos_history)
-
-    def build_evidence_pack(self, incident_id: str) -> dict[str, Any]:
-        """Assemble a complete verifiable forensic & compliance evidence bundle for an incident."""
-        with self._state_lock:
-            record = self._incidents.get(incident_id)
-            if record is None:
-                raise HTTPException(status_code=404, detail=f"Unknown incident_id: {incident_id}")
-            record_copy = json.loads(json.dumps(record, default=str))
-
-        entries = self.kernel.ledger.list_entries(incident_id=incident_id, limit=500)
-        chain_valid, chain_errors = self.kernel.ledger.verify_chain()
-        return {
-            "schema_version": "sentinel-evidence-pack-v1",
-            "exported_at": utc_now().isoformat(),
-            "incident_id": incident_id,
-            "shadow_mode": self.shadow_mode,
-            "scenario": record_copy.get("scenario"),
-            "execution_status": record_copy.get("execution_status"),
-            "verdict": record_copy.get("verdict"),
-            "bundle": record_copy.get("bundle"),
-            "hold_verification": record_copy.get("hold_verification"),
-            "snapshot_redacted": record_copy.get("snapshot"),
-            "ledger_integrity": {
-                "chain_valid": chain_valid,
-                "errors": chain_errors,
-                "incident_entry_count": len(entries),
-            },
-            "ledger_entries": [entry.model_dump(mode="json") for entry in entries],
-            "dora_report": record_copy.get("dora_report"),
-            "postmortem_markdown": record_copy.get("postmortem_markdown"),
-        }
 
     def _store_incident(self, record: dict[str, Any]) -> dict[str, Any]:
         with self._state_lock:
@@ -1713,12 +1502,25 @@ class ControlPlaneOrchestrator:
                         raise HTTPException(status_code=409, detail="Demo reset invalidated completed HITL approval")
                     return self._store_incident(updated)
 
+            target_node_live = next((n for n in snapshot_before.nodes if n.service_id == target_id), None)
+            live_sha = target_node_live.current_git_sha if target_node_live else "unknown"
+            latch_domain = bundle.fault_domain.value
+            if bundle.intent.action_type in (ActionType.RESTART_SERVICE, ActionType.ROLLBACK_SHA):
+                latch_now = self.kernel.latch.check_status(target_id, live_sha, latch_domain)
+                if latch_now.tripped:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Erlang latch tripped ({latch_now.key}): repeat mutation frozen; escalate to defect PR",
+                    )
+
             ok_exec, msg = self.actuator.execute(
                 bundle.intent,
                 verdict=verdict,
                 hitl_token=token,
                 incident_id=inc_id,
             )
+            if ok_exec and bundle.intent.action_type in (ActionType.RESTART_SERVICE, ActionType.ROLLBACK_SHA):
+                self.kernel.latch.record_mutating_attempt(target_id, live_sha, latch_domain)
             if not ok_exec:
                 if not msg.startswith("execution_refused:"):
                     failed_record = self._assemble_record(
@@ -1936,7 +1738,18 @@ def wire_control_plane(
         for entry in ks.inventory.list_entries():
             if entry.asset_type != "eop":
                 inv_shas[entry.asset_id] = set(entry.allowed_git_shas)
-        resolved_investigator = UntrustedGenAIInvestigator(known_good_shas=inv_shas or None)
+        eop_specs = [
+            {
+                "eop_id": e.eop_id,
+                "fault_domain": e.fault_domain.value,
+                "allowed_actions": [a.value for a in e.allowed_actions],
+            }
+            for e in ks.registry.list_eops()
+        ]
+        resolved_investigator = UntrustedGenAIInvestigator(
+            known_good_shas=inv_shas or None,
+            allowed_eops=eop_specs or None,
+        )
     dev_secret = "dev-local-change-in-prod-32bytes"
     raw_secret = hmac_secret if hmac_secret is not None else os.getenv("SENTINEL_HMAC_SECRET", dev_secret)
     root_secret = validate_secret("SENTINEL_HMAC_SECRET", raw_secret, default_value=dev_secret)
@@ -2040,6 +1853,7 @@ def wire_control_plane(
 
     from sentinel_pcc.app import (
         _read_secret_source,
+        mark_totp_used,
         require_approver_token_dep,
         require_control_plane_token_dep,
         require_ingest_scope_dep,
@@ -2274,11 +2088,14 @@ def wire_control_plane(
     ) -> Any:
         resolved_req = req or HitlApproveRequest()
         mfa_secret = _read_secret_source("SENTINEL_MFA_SECRET", "SENTINEL_MFA_SECRET_FILE")
+        provided_mfa: str | None = None
         if mfa_secret and mfa_secret.strip():
             provided_mfa = x_mfa_code or resolved_req.mfa_code
-            if not verify_totp_code(mfa_secret, provided_mfa):
+            if not verify_totp_code(mfa_secret, provided_mfa, check_replay=True):
                 raise HTTPException(status_code=403, detail="mfa_required_or_invalid")
         result = orchestrator.approve_hitl(verdict_id, resolved_req)
+        if mfa_secret and mfa_secret.strip() and provided_mfa:
+            mark_totp_used(mfa_secret, provided_mfa)
         if result.get("execution_status") == _ACTIVE_HOLD_STATUS:
             return JSONResponse(status_code=202, content=result)
         return result

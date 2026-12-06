@@ -57,7 +57,17 @@ _MUTATING_PATH_PREFIXES = (
     "/api/v1/demo/",
     "/api/v1/incidents/",
     "/api/v1/monitor/",
+    "/api/v1/simulate",
+    "/api/v1/chaos/",
+    "/api/v1/slos",
+    "/api/v1/resilience/",
 )
+_INGEST_PATH_PREFIX = "/api/v1/telemetry/ingest"
+_DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB
+
+_TOTP_LOCK = threading.Lock()
+_USED_TOTP_CODES: OrderedDict[tuple[str, int, str], float] = OrderedDict()
+_MAX_USED_TOTP_CODES = 4096
 
 
 class _SlidingWindowRateLimiter:
@@ -236,6 +246,51 @@ def resolve_auth_scope(provided: str | None) -> str | None:
     return None
 
 
+def _decode_totp_secret(secret_b32: str) -> bytes | None:
+    if not secret_b32:
+        return None
+    try:
+        padded = secret_b32.strip().upper().replace(" ", "")
+        padded += "=" * ((8 - len(padded) % 8) % 8)
+        return base64.b32decode(padded, casefold=True)
+    except Exception:
+        return None
+
+
+def _matched_totp_step(
+    secret_b32: str,
+    code: str | None,
+    *,
+    now_epoch: float | None = None,
+    window: int = 1,
+    step_sec: int = 30,
+) -> tuple[str, int, str] | None:
+    if not code:
+        return None
+    cleaned = code.strip().replace(" ", "")
+    if not cleaned.isdigit() or len(cleaned) != 6:
+        return None
+    key = _decode_totp_secret(secret_b32)
+    if key is None:
+        return None
+    ts = time.time() if now_epoch is None else float(now_epoch)
+    counter = int(ts // max(1, step_sec))
+    secret_hash = hashlib.sha256(key).hexdigest()[:24]
+    matched_step: int | None = None
+    for offset in range(-abs(window), abs(window) + 1):
+        step = max(0, counter + offset)
+        msg = struct.pack(">Q", step)
+        digest = hmac.new(key, msg, hashlib.sha1).digest()
+        pos = digest[-1] & 0x0F
+        binary = struct.unpack(">I", digest[pos : pos + 4])[0] & 0x7FFFFFFF
+        otp = f"{binary % 1_000_000:06d}"
+        if hmac.compare_digest(cleaned, otp):
+            matched_step = step
+    if matched_step is None:
+        return None
+    return (secret_hash, matched_step, cleaned)
+
+
 def verify_totp_code(
     secret_b32: str,
     code: str | None,
@@ -243,31 +298,62 @@ def verify_totp_code(
     now_epoch: float | None = None,
     window: int = 1,
     step_sec: int = 30,
+    check_replay: bool = False,
+    consume: bool = False,
 ) -> bool:
     """Verify an RFC 6238 6-digit TOTP code against a Base32 shared secret."""
-    if not secret_b32 or not code:
+    matched = _matched_totp_step(
+        secret_b32,
+        code,
+        now_epoch=now_epoch,
+        window=window,
+        step_sec=step_sec,
+    )
+    if matched is None:
         return False
-    cleaned = code.strip().replace(" ", "")
-    if not cleaned.isdigit() or len(cleaned) != 6:
-        return False
-    try:
-        padded = secret_b32.strip().upper().replace(" ", "")
-        padded += "=" * ((8 - len(padded) % 8) % 8)
-        key = base64.b32decode(padded, casefold=True)
-    except Exception:
-        return False
-    ts = time.time() if now_epoch is None else float(now_epoch)
-    counter = int(ts // max(1, step_sec))
-    matched = False
-    for offset in range(-abs(window), abs(window) + 1):
-        msg = struct.pack(">Q", max(0, counter + offset))
-        digest = hmac.new(key, msg, hashlib.sha1).digest()
-        pos = digest[-1] & 0x0F
-        binary = struct.unpack(">I", digest[pos : pos + 4])[0] & 0x7FFFFFFF
-        otp = f"{binary % 1_000_000:06d}"
-        if hmac.compare_digest(cleaned, otp):
-            matched = True
-    return matched
+    if not check_replay and not consume:
+        return True
+    now_ts = time.time() if now_epoch is None else float(now_epoch)
+    ttl = max(60.0, float(step_sec) * (abs(window) * 2 + 2))
+    with _TOTP_LOCK:
+        stale = [k for k, exp in _USED_TOTP_CODES.items() if exp <= now_ts]
+        for k in stale:
+            _USED_TOTP_CODES.pop(k, None)
+        if matched in _USED_TOTP_CODES:
+            return False
+        if consume:
+            _USED_TOTP_CODES[matched] = now_ts + ttl
+            _USED_TOTP_CODES.move_to_end(matched)
+            while len(_USED_TOTP_CODES) > _MAX_USED_TOTP_CODES:
+                _USED_TOTP_CODES.popitem(last=False)
+    return True
+
+
+def mark_totp_used(
+    secret_b32: str,
+    code: str | None,
+    *,
+    now_epoch: float | None = None,
+    window: int = 1,
+    step_sec: int = 30,
+) -> None:
+    """Mark a validated TOTP code as consumed to block same-window replay."""
+    matched = _matched_totp_step(
+        secret_b32,
+        code,
+        now_epoch=now_epoch,
+        window=window,
+        step_sec=step_sec,
+    )
+    if matched is None:
+        return
+    now_ts = time.time() if now_epoch is None else float(now_epoch)
+    ttl = max(60.0, float(step_sec) * (abs(window) * 2 + 2))
+    with _TOTP_LOCK:
+        _USED_TOTP_CODES[matched] = now_ts + ttl
+        _USED_TOTP_CODES.move_to_end(matched)
+        while len(_USED_TOTP_CODES) > _MAX_USED_TOTP_CODES:
+            _USED_TOTP_CODES.popitem(last=False)
 
 
 def read_auth_enabled() -> bool:
@@ -327,9 +413,15 @@ def require_approver_token_dep(
 
 
 def require_read_auth_if_configured(provided: str | None) -> None:
-    """Enforce ``X-Control-Plane-Token`` on reads when read auth is enabled."""
+    """Enforce ``X-Control-Plane-Token`` (operator/approver scope) on reads when enabled."""
     if read_auth_enabled():
-        if resolve_auth_scope(provided) is None:
+        scope = resolve_auth_scope(provided)
+        if scope == "ingest":
+            raise HTTPException(
+                status_code=403,
+                detail="insufficient_scope: ingest token cannot read control-plane state",
+            )
+        if scope not in ("operator", "approver"):
             raise HTTPException(status_code=401, detail="invalid or missing X-Control-Plane-Token")
 
 
@@ -419,16 +511,65 @@ def create_app(state: KernelState | None = None, *, wire: bool = True) -> FastAP
     request_tracker = RuntimeRequestTracker()
     app.state.request_tracker = request_tracker
 
+    rate_max = int(os.getenv("SENTINEL_RATE_LIMIT_MAX", "30"))
+    rate_win = float(os.getenv("SENTINEL_RATE_LIMIT_WINDOW_SEC", "10.0"))
+    limiter = _SlidingWindowRateLimiter(max_requests=rate_max, window_sec=rate_win)
+    ingest_limiter = _SlidingWindowRateLimiter(
+        max_requests=int(os.getenv("SENTINEL_INGEST_RATE_LIMIT_MAX", str(max(120, rate_max * 4)))),
+        window_sec=rate_win,
+    )
+    max_body_bytes = max(4096, int(os.getenv("SENTINEL_MAX_BODY_BYTES", str(_DEFAULT_MAX_BODY_BYTES))))
+
+    def _resolve_client_ip(request: Request) -> str:
+        peer = request.client.host if request.client else "unknown"
+        trust_proxy = os.getenv("SENTINEL_TRUST_PROXY_HEADERS", "").strip().lower() in ("1", "true", "yes")
+        if not trust_proxy:
+            return peer
+        trusted_raw = os.getenv("SENTINEL_TRUSTED_PROXY_IPS", "").strip()
+        if trusted_raw:
+            trusted_set = {p.strip() for p in trusted_raw.split(",") if p.strip()}
+            if peer not in trusted_set:
+                return peer
+        forwarded_for = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+        return forwarded_for or peer
+
+    # Registered innermost -> outermost so security headers, CORS, and metrics wrap 413/429 responses.
     @app.middleware("http")
-    async def runtime_metrics_middleware(request: Request, call_next):
-        started = request_tracker.begin_request()
-        status_code = 500
-        try:
-            response = await call_next(request)
-            status_code = response.status_code
-            return response
-        finally:
-            request_tracker.end_request(started, status_code)
+    async def mutating_rate_limit_middleware(request: Request, call_next):
+        if request.method == "POST":
+            cl_header = request.headers.get("content-length", "").strip()
+            if cl_header.isdigit() and int(cl_header) > max_body_bytes:
+                return JSONResponse(status_code=413, content={"detail": "payload_too_large"})
+            path = request.url.path
+            if path.startswith(_INGEST_PATH_PREFIX):
+                client_ip = _resolve_client_ip(request)
+                allowed, retry_after = ingest_limiter.allow(f"{client_ip}:{path}")
+                if not allowed:
+                    return JSONResponse(
+                        status_code=429,
+                        content={"detail": "rate_limit_exceeded"},
+                        headers={"Retry-After": str(retry_after)},
+                    )
+            elif any(path.startswith(p) for p in _MUTATING_PATH_PREFIXES):
+                client_ip = _resolve_client_ip(request)
+                allowed, retry_after = limiter.allow(f"{client_ip}:{path}")
+                if not allowed:
+                    return JSONResponse(
+                        status_code=429,
+                        content={"detail": "rate_limit_exceeded"},
+                        headers={"Retry-After": str(retry_after)},
+                    )
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def security_headers_middleware(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        response.headers.setdefault("Content-Security-Policy", resolve_csp_header())
+        return response
 
     cors_origins = resolve_cors_origins()
     cors_regex = resolve_cors_origin_regex()
@@ -443,35 +584,15 @@ def create_app(state: KernelState | None = None, *, wire: bool = True) -> FastAP
         )
 
     @app.middleware("http")
-    async def security_headers_middleware(request: Request, call_next):
-        response = await call_next(request)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
-        response.headers.setdefault("Content-Security-Policy", resolve_csp_header())
-        return response
-
-    limiter = _SlidingWindowRateLimiter(
-        max_requests=int(os.getenv("SENTINEL_RATE_LIMIT_MAX", "30")),
-        window_sec=float(os.getenv("SENTINEL_RATE_LIMIT_WINDOW_SEC", "10.0")),
-    )
-
-    @app.middleware("http")
-    async def mutating_rate_limit_middleware(request: Request, call_next):
-        if request.method == "POST" and any(request.url.path.startswith(p) for p in _MUTATING_PATH_PREFIXES):
-            trust_proxy = os.getenv("SENTINEL_TRUST_PROXY_HEADERS", "").strip().lower() in ("1", "true", "yes")
-            forwarded_for = request.headers.get("x-forwarded-for", "").split(",")[-1].strip() if trust_proxy else ""
-            client_ip = forwarded_for or (request.client.host if request.client else "unknown")
-            bucket_key = f"{client_ip}:{request.url.path}"
-            allowed, retry_after = limiter.allow(bucket_key)
-            if not allowed:
-                return JSONResponse(
-                    status_code=429,
-                    content={"detail": "rate_limit_exceeded"},
-                    headers={"Retry-After": str(retry_after)},
-                )
-        return await call_next(request)
+    async def runtime_metrics_middleware(request: Request, call_next):
+        started = request_tracker.begin_request()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            return response
+        finally:
+            request_tracker.end_request(started, status_code)
 
     @app.get("/health")
     async def health() -> dict[str, object]:

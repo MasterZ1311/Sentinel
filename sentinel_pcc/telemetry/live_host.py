@@ -407,7 +407,7 @@ class LiveHostTelemetrySource:
 
     def _probe_runtime_latency(self) -> tuple[float, int, float]:
         """Measure real target HTTP probe (when configured) or Python runtime loopback latency."""
-        import urllib.request
+        import httpx
 
         t0 = time.perf_counter()
         threads = threading.active_count()
@@ -415,8 +415,9 @@ class LiveHostTelemetrySource:
         target_url = os.getenv("SENTINEL_TARGET_BASE_URL", "").strip().rstrip("/")
         if target_url.startswith(("http://", "https://")):
             try:
-                with urllib.request.urlopen(f"{target_url}/health", timeout=0.8) as resp:
-                    if resp.status >= 500:
+                with httpx.Client(timeout=0.8, trust_env=False, follow_redirects=False) as client:
+                    resp = client.get(f"{target_url}/health")
+                    if resp.status_code >= 500:
                         probe_err = 1.0
             except Exception:
                 probe_err = 1.0
@@ -442,7 +443,8 @@ class LiveHostTelemetrySource:
         db_lat_ms, db_entries, db_mem, db_err = self._probe_ledger_db()
         rt_lat_ms, thread_cnt, rt_err = self._probe_runtime_latency()
 
-        proc_mem_ratio = round(min(0.95, max(0.03, proc_rss_mb / 512.0)), 4)
+        proc_mem_ceiling_mb = max(256.0, float(os.getenv("SENTINEL_LIVE_PROC_MEM_CEILING_MB", "1024.0")))
+        proc_mem_ratio = round(min(0.95, max(0.03, proc_rss_mb / proc_mem_ceiling_mb)), 4)
         gw_active_conns = int(req_stats["inflight"]) + min(tcp_estab, 500)
         db_active_conns = max(1, min(100, 1 + (1 if db_entries > 0 else 0) + int(req_stats["inflight"])))
         rt_active_conns = max(1, min(200, thread_cnt))
@@ -600,7 +602,6 @@ class LiveHostTelemetrySource:
                 active_connections=n["active_connections"],
                 max_connections=n["max_connections"],
                 current_git_sha=n["current_git_sha"],
-                shed_pct=n.get("shed_pct", 0.0),
             )
             for n in st["nodes"].values()
         ]

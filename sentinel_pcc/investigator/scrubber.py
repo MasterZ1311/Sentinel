@@ -8,15 +8,22 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-# Order matters: JWTs and Bearer tokens run before generic patterns; IPv4 runs before CC.
+# Order matters: JWTs, Bearer tokens, PEM keys, and URL userinfo run before generic KV/IPv4/CC patterns.
+_PEM_PRIVATE_KEY_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
+)
+_URL_USERINFO_RE = re.compile(r"(https?://)[^\s/@:]+:[^\s/@]+@")
 _JWT_RE = re.compile(
     r"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]{2,})?\b"
 )
 _BEARER_RE = re.compile(
     r"(?i)\b(?:Bearer|Basic|Token)\s+(?!\[REDACTED)[A-Za-z0-9\-._~+/]+=*"
 )
+_QUOTED_SECRET_KV_RE = re.compile(
+    r"""(?i)(["']?\b(?:secret|api_key|apikey|access_token|password|client_secret|auth_token|private_key)\b["']?\s*[:=]\s*["'])(?!\[REDACTED)([^"'\r\n]{4,})(["'])"""
+)
 _SECRET_KV_RE = re.compile(
-    r"(?i)\b(?:secret|api_key|apikey|access_token|password)\s*[=:]\s*(?!\[REDACTED)[^\s,;\"']{6,}"
+    r"""(?i)\b(?:secret|api_key|apikey|access_token|password|client_secret|auth_token|private_key)\s*[=:]\s*(?!\[REDACTED)(?!["'])[^\s,;\"'{}]{6,}"""
 )
 _API_KEY_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
@@ -125,9 +132,12 @@ def scrub_text(text: str) -> ScrubResult:
             total += count
             categories[category] = categories.get(category, 0) + count
 
+    _apply("pem_private_key", _PEM_PRIVATE_KEY_RE, "[REDACTED_PRIVATE_KEY]")
     _apply("jwt", _JWT_RE, "[REDACTED_JWT]")
     _apply("bearer_token", _BEARER_RE, "Bearer [REDACTED_TOKEN]")
+    _apply("url_userinfo", _URL_USERINFO_RE, r"\1[REDACTED_USERINFO]@")
     _apply("url_query", _URL_QUERY_RE, r"\1?[REDACTED_QUERY]")
+    _apply("secret_kv_quoted", _QUOTED_SECRET_KV_RE, r"\1[REDACTED_SECRET]\3")
     _apply("secret_kv", _SECRET_KV_RE, "[REDACTED_SECRET]")
     for cat, pattern, repl in _API_KEY_PATTERNS:
         _apply(cat, pattern, repl)
