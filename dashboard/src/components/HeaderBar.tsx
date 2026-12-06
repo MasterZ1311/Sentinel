@@ -31,7 +31,7 @@ interface HeaderBarProps {
   isLive: boolean;
   health: HealthResponse;
   monitorStatus?: MonitorStatus;
-  telemetryAgeSec: number;
+  telemetryAgeSec: number | null;
   ledgerVerify: LedgerVerifyResult;
   ledgerCount: number;
   lastVerdictLatencyMs: number | null;
@@ -93,8 +93,9 @@ export function HeaderBar({
   const [showToken, setShowToken] = useState(false);
   const [endpointDraft, setEndpointDraft] = useState(controlPlaneBaseUrl);
   const [endpointError, setEndpointError] = useState<string | null>(null);
-  const safeAgeSec = Number.isFinite(telemetryAgeSec) ? telemetryAgeSec : 0;
-  const isStale = safeAgeSec > 10.0;
+  const safeAgeSec =
+    telemetryAgeSec !== null && Number.isFinite(telemetryAgeSec) ? telemetryAgeSec : null;
+  const isStale = safeAgeSec !== null && safeAgeSec > 10.0;
   const hasToken = controlPlaneToken.trim().length > 0;
   const hasTamperAlert = !ledgerVerify.chain_valid;
 
@@ -190,7 +191,7 @@ export function HeaderBar({
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded border border-[#FF9900]/40 bg-[#FF9900]/10 px-2 py-0.5 text-xs font-medium text-[#FFB84D]">
                 <WifiOff className="h-3 w-3 text-[#FF9900]" aria-hidden="true" />
-                <span>Demo Preview</span>
+                <span>Offline</span>
                 <button
                   type="button"
                   onClick={onRetryLive}
@@ -329,7 +330,7 @@ export function HeaderBar({
               }`}
             >
               <Clock className={`h-3 w-3 ${isStale ? "text-[#F87171]" : "text-[#2ECC71]"}`} aria-hidden="true" />
-              Data Age: {safeFixed(safeAgeSec, 1, "0.0")}s / 10.0s limit
+              Data Age: {safeAgeSec !== null ? `${safeFixed(safeAgeSec, 1, "0.0")}s / 10.0s limit` : "-- (offline)"}
             </span>
 
             <span

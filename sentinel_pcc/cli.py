@@ -568,7 +568,8 @@ def _run_up(args: argparse.Namespace) -> int:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(repo) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     env.setdefault("SENTINEL_ENV", "sandbox")
-    env.setdefault("SENTINEL_LLM_PROVIDER", "mock")
+    env.setdefault("SENTINEL_LLM_PROVIDER", "deterministic")
+    env.setdefault("SENTINEL_SANDBOX_MODE", "live")
     env.setdefault("SENTINEL_SANDBOX_TOKEN", "dev-sandbox-token")
     env.setdefault("SENTINEL_LEDGER_PATH", str(Path.home() / ".sentinel-pcc" / "poem_ledger.db"))
     if args.config:
@@ -580,8 +581,7 @@ def _run_up(args: argparse.Namespace) -> int:
     procs: list[subprocess.Popen[Any]] = []
 
     try:
-        if not args.no_sandbox:
-            env["SENTINEL_SANDBOX_MODE"] = "http"
+        if not args.no_sandbox and env.get("SENTINEL_SANDBOX_MODE") == "http":
             env["SENTINEL_TARGET_BASE_URL"] = sb_url
             if not _port_open(probe_host, args.sandbox_port):
                 p_sb = subprocess.Popen(
@@ -634,7 +634,7 @@ def _run_up(args: argparse.Namespace) -> int:
             return 1
 
         print(_style(f"Sentinel-PCC Control Plane live at {cp_url}", "32"))
-        if not args.no_sandbox:
+        if env.get("SENTINEL_SANDBOX_MODE") == "http" and not args.no_sandbox:
             print(f"Target Sandbox listening at {sb_url}")
         if args.open or args.app:
             mode, target = open_console_window(cp_url, browser_only=args.browser)
@@ -845,6 +845,8 @@ def main(argv: list[str] | None = None) -> int:
 
             if not args.config and not os.getenv("SENTINEL_CONFIG_PATH"):
                 os.environ.setdefault("SENTINEL_ENV", "sandbox")
+                os.environ.setdefault("SENTINEL_SANDBOX_MODE", "live")
+                os.environ.setdefault("SENTINEL_LLM_PROVIDER", "deterministic")
                 os.environ.setdefault(
                     "SENTINEL_LEDGER_PATH",
                     str(Path.home() / ".sentinel-pcc" / "poem_ledger.db"),

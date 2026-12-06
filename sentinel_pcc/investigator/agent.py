@@ -78,9 +78,10 @@ _DEFAULT_GLOBAL_LLM_LIMITER = GlobalLLMRateLimiter(
     burst=float(os.getenv("SENTINEL_LLM_GLOBAL_BURST", "15")),
 )
 
-_SUPPORTED_PROVIDERS = frozenset({"mock", "openai", "openai_compat", "gemini", "anthropic"})
+_SUPPORTED_PROVIDERS = frozenset({"mock", "deterministic", "openai", "openai_compat", "gemini", "anthropic"})
 _DEFAULT_MODELS: dict[str, str] = {
     "mock": "mock-investigator-v1",
+    "deterministic": "deterministic-c7-v1",
     "openai": "gpt-4o-mini",
     "openai_compat": "gpt-4o-mini",
     "gemini": "gemini-2.5-flash",
@@ -860,7 +861,7 @@ class UntrustedGenAIInvestigator:
             )
             return bundle
 
-        if self.provider == "mock":
+        if self.provider in ("mock", "deterministic"):
             bundle = _build_deterministic_bundle(
                 snapshot=snapshot,
                 causal_slice=causal_slice,
@@ -870,7 +871,7 @@ class UntrustedGenAIInvestigator:
                 retry_count=base_retry_count,
             )
             self.last_diagnostics = InvestigationDiagnostics(
-                provider="mock",
+                provider=self.provider,
                 model=bundle.ai_model,
                 scrub_redactions=causal_slice.redaction_count,
                 attempts=1,
@@ -1022,7 +1023,7 @@ class UntrustedGenAIInvestigator:
             if time.monotonic() >= shared_deadline:
                 break
             retries += 1
-            if self.provider == "mock":
+            if self.provider in ("mock", "deterministic"):
                 bundle = _build_deterministic_bundle(
                     snapshot=snapshot,
                     causal_slice=causal_slice,

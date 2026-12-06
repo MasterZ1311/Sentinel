@@ -153,12 +153,24 @@ class AnomalyDetector:
         self._stats: OrderedDict[tuple[str, str], _RollingMetricStats] = OrderedDict()
         self._baseline_shas: OrderedDict[str, str] = OrderedDict(_DEFAULT_GOOD_SHAS)
 
-    def _get_stats(self, node: ServiceNode, metric_key: str) -> _RollingMetricStats:
+    def _get_stats(
+        self,
+        node: ServiceNode,
+        metric_key: str,
+        initial_value: float | None = None,
+    ) -> _RollingMetricStats:
         key = (node.service_id, metric_key)
         stats = self._stats.get(key)
         if stats is None:
             priors = _DEFAULT_BASELINE_PRIORS.get(node.node_type, _DEFAULT_BASELINE_PRIORS["service"])
             prior_mean, min_std = priors[metric_key]
+            if (
+                node.service_id not in _DEFAULT_GOOD_SHAS
+                and initial_value is not None
+                and math.isfinite(initial_value)
+                and float(initial_value) < prior_mean
+            ):
+                prior_mean = float(initial_value)
             stats = _RollingMetricStats(
                 ewma=prior_mean,
                 mean=prior_mean,
@@ -296,7 +308,7 @@ class AnomalyDetector:
             zscores: dict[str, float] = {}
             stats_map: dict[str, _RollingMetricStats] = {}
             for mkey, mval in metric_values.items():
-                st = self._get_stats(node, mkey)
+                st = self._get_stats(node, mkey, initial_value=mval)
                 stats_map[mkey] = st
                 zscores[mkey] = st.zscore(mval)
 

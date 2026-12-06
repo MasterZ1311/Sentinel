@@ -63,6 +63,7 @@ from sentinel_pcc.resilience import ResilienceCoordinator
 from sentinel_pcc.slo import SLOPolicyEngine, SLOSpec
 from sentinel_pcc.chaos import ChaosExperimentSpec, ChaosGameDayRunner
 from sentinel_pcc.telemetry import (
+    LiveHostTelemetrySource,
     SandboxTelemetrySource,
     detect_anomalies,
     normalize_telemetry_payload,
@@ -957,21 +958,32 @@ class ControlPlaneOrchestrator:
     ) -> CausalProofBundle:
         """Construct an intentionally naive restart proposal to exercise N-1 DB pool gate."""
         span_by_svc = {sp.service_id: sp for sp in snapshot.spans}
-        db_span = span_by_svc.get("orders-db") or snapshot.spans[0]
-        svc_span = span_by_svc.get("orders-service")
-        gw_span = span_by_svc.get("api-gateway") or snapshot.spans[-1]
+        db_node = next((n for n in snapshot.nodes if n.node_type == "database"), None)
+        svc_node = next((n for n in snapshot.nodes if n.node_type == "service"), None)
+        gw_node = next((n for n in snapshot.nodes if n.node_type == "gateway"), None)
+
+        db_id = db_node.service_id if db_node else "orders-db"
+        svc_id = svc_node.service_id if svc_node else "orders-service"
+        gw_id = gw_node.service_id if gw_node else "api-gateway"
+        svc_sha = svc_node.current_git_sha if svc_node else "a1b2c3d4"
+
+        db_span = span_by_svc.get(db_id) or snapshot.spans[0]
+        svc_span = span_by_svc.get(svc_id)
+        gw_span = span_by_svc.get(gw_id) or snapshot.spans[-1]
         cited = [db_span]
         if svc_span and svc_span.span_id != db_span.span_id:
             cited.append(svc_span)
         if gw_span and gw_span.span_id not in {s.span_id for s in cited}:
             cited.append(gw_span)
 
-        path = ["orders-db", "orders-service", "api-gateway"]
+        path = [db_id, svc_id, gw_id]
         if gw_span.service_id == db_span.service_id:
             path = [db_span.service_id]
-        elif "orders-service" not in {s.service_id for s in cited}:
+        elif svc_id not in {s.service_id for s in cited}:
             path = [db_span.service_id, gw_span.service_id]
 
+        db_conns = db_node.active_connections if db_node else 78
+        db_max = db_node.max_connections if db_node else 100
         return CausalProofBundle(
             incident_id=incident_id,
             fault_domain=FaultDomain.DB_POOL_SATURATION,
@@ -981,14 +993,14 @@ class ControlPlaneOrchestrator:
             cited_span_ids=[s.span_id for s in cited],
             cited_metric_keys=list(dict.fromkeys(s.metric_key for s in cited)),
             summary=(
-                "orders-db connection pool saturated (78/100); naive restart_service on "
-                "orders-service submitted to N-1 Contingency Solver."
+                f"{db_id} connection pool saturated ({db_conns}/{db_max}); naive restart_service on "
+                f"{svc_id} submitted to N-1 Contingency Solver."
             ),
             intent=RemediationIntent(
-                target_id="orders-service",
+                target_id=svc_id,
                 eop_id="EOP-OOM-CLAMP",
                 action_type=ActionType.RESTART_SERVICE,
-                target_git_sha="a1b2c3d4",
+                target_git_sha=svc_sha,
                 replica_delta=0,
                 shed_pct=0.0,
                 estimated_load_shift_pct=0.2,
@@ -1525,8 +1537,8 @@ class ControlPlaneOrchestrator:
                     escalate_defect_pr=False,
                     failure_reasons=list(verdict.reasons),
                     summary=(
-                        "Power-Grid N-1 solver blocked unsafe restart_service on orders-service "
-                        f"({verdict.n1_result.reason})."
+                        "Power-Grid N-1 solver blocked unsafe restart_service on "
+                        f"{unsafe_bundle.intent.target_id} ({verdict.n1_result.reason})."
                     ),
                 )
                 self.dora_hook.record_recovery_outcome(inc_id, hold_res)
@@ -1565,8 +1577,17 @@ class ControlPlaneOrchestrator:
     def reset_demo(self) -> dict[str, Any]:
         """Reset sandbox telemetry, active demo incident stream, and known demo latch keys."""
         with self._scenario_lock:
+            pre_snap = self.telemetry.fetch_snapshot()
             self.telemetry.reset()
-            for svc, sha in (("orders-service", "a1b2c3d4"), ("orders-service", "bad99999")):
+            latch_pairs: set[tuple[str, str]] = {
+                ("orders-service", "a1b2c3d4"),
+                ("orders-service", "bad99999"),
+            }
+            for node in pre_snap.nodes:
+                latch_pairs.add((node.service_id, node.current_git_sha))
+                latch_pairs.add((node.service_id, "a1b2c3d4"))
+                latch_pairs.add((node.service_id, "bad99999"))
+            for svc, sha in latch_pairs:
                 for dom in FaultDomain:
                     self.kernel.latch.reset(svc, sha, dom.value)
             with self._state_lock:
@@ -1894,13 +1915,28 @@ def wire_control_plane(
         resolved_telemetry = telemetry_source
     elif sandbox_mode == "push":
         resolved_telemetry = PushTelemetryAdapter()
+    elif sandbox_mode == "live":
+        resolved_telemetry = LiveHostTelemetrySource(
+            ledger=ks.ledger,
+            request_tracker=getattr(app.state, "request_tracker", None),
+        )
+        for asset_id, asset_type, shas in resolved_telemetry.inventory_specs:
+            if ks.inventory.get_verified(asset_id) is None:
+                ks.inventory.register(asset_id, asset_type, shas, os.getenv("SENTINEL_ENV", "sandbox"))
     else:
         target_base_url = resolved_config.telemetry.base_url if resolved_config is not None else None
         resolved_telemetry = SandboxTelemetrySource(
             mode="http" if sandbox_mode == "http" else "memory",
             base_url=target_base_url,
         )
-    resolved_investigator = investigator or UntrustedGenAIInvestigator()
+    if investigator is not None:
+        resolved_investigator = investigator
+    else:
+        inv_shas: dict[str, set[str]] = {}
+        for entry in ks.inventory.list_entries():
+            if entry.asset_type != "eop":
+                inv_shas[entry.asset_id] = set(entry.allowed_git_shas)
+        resolved_investigator = UntrustedGenAIInvestigator(known_good_shas=inv_shas or None)
     dev_secret = "dev-local-change-in-prod-32bytes"
     raw_secret = hmac_secret if hmac_secret is not None else os.getenv("SENTINEL_HMAC_SECRET", dev_secret)
     root_secret = validate_secret("SENTINEL_HMAC_SECRET", raw_secret, default_value=dev_secret)
@@ -1976,7 +2012,7 @@ def wire_control_plane(
     )
     resolved_dora = dora_hook or DoraComplianceHook(output_dir=default_dora_dir)
 
-    ks.registry.register_telemetry("sandbox", resolved_telemetry)
+    ks.registry.register_telemetry("live_host" if sandbox_mode == "live" else "sandbox", resolved_telemetry)
     ks.registry.register_investigator("genai-cpb", resolved_investigator)
     ks.registry.register_actuator(resolved_actuator.mode, resolved_actuator)
     ks.registry.register_eval_hook(resolved_dora)

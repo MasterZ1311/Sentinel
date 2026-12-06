@@ -86,7 +86,7 @@ export function SloResiliencePanel({
             </span>
             {!isLive && (
               <span className="rounded border border-[#2A3441] bg-[#0F1B2A] px-2 py-0.5 font-mono text-[#94A3B8]">
-                Preview Telemetry
+                Offline
               </span>
             )}
           </div>

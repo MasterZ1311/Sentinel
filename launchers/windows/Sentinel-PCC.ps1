@@ -163,7 +163,10 @@ if ([string]::IsNullOrWhiteSpace($env:SENTINEL_SANDBOX_TOKEN)) {
     $env:SENTINEL_SANDBOX_TOKEN = "dev-sandbox-token"
 }
 if ([string]::IsNullOrWhiteSpace($env:SENTINEL_LLM_PROVIDER)) {
-    $env:SENTINEL_LLM_PROVIDER = "mock"
+    $env:SENTINEL_LLM_PROVIDER = "deterministic"
+}
+if ([string]::IsNullOrWhiteSpace($env:SENTINEL_SANDBOX_MODE)) {
+    $env:SENTINEL_SANDBOX_MODE = "live"
 }
 if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
     if (-not (Test-Path $ConfigPath)) {
@@ -173,7 +176,7 @@ if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
 }
 
 $sandboxPid = $null
-if (-not $NoSandbox) {
+if (-not $NoSandbox -and $env:SENTINEL_SANDBOX_MODE -eq "http") {
     $env:SENTINEL_SANDBOX_MODE = "http"
     $env:SENTINEL_TARGET_BASE_URL = $SandboxUrl
     if (Test-ControlPlaneHealthy -BaseUrl $SandboxUrl) {

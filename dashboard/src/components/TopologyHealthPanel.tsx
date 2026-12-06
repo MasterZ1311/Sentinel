@@ -17,7 +17,16 @@ interface TopologyHealthPanelProps {
   onSimulateService?: (serviceId: string) => void;
 }
 
-const NODE_ORDER = ["api-gateway", "orders-service", "orders-db", "session-cache"];
+const NODE_ORDER = [
+  "controlplane-api",
+  "host-system",
+  "poem-ledger-db",
+  "local-runtime",
+  "api-gateway",
+  "orders-service",
+  "orders-db",
+  "session-cache",
+];
 
 const TONE_STYLES: Record<
   HealthTone,
@@ -113,8 +122,8 @@ export function TopologyHealthPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#94A3B8] tabular-nums">
-          <span title={`Snapshot ID: ${snapshot.snapshot_id}`}>
-            Updated {formatUtcTime(snapshot.captured_at)} UTC
+          <span title={snapshot.snapshot_id ? `Snapshot ID: ${snapshot.snapshot_id}` : "Waiting for live telemetry"}>
+            {snapshot.captured_at ? `Updated ${formatUtcTime(snapshot.captured_at)} UTC` : "Waiting for backend"}
           </span>
           <span
             title="Power-Grid N-1 safety rule: post-fix pool load must stay at or below 75% capacity"
@@ -126,6 +135,12 @@ export function TopologyHealthPanel({
       </div>
 
       {/* Directed Dependency Topology Graph */}
+      {sortedNodes.length === 0 ? (
+        <div className="inset-surface flex flex-col items-center justify-center p-8 text-center text-xs text-[#94A3B8]">
+          No live telemetry received yet. Start the Sentinel-PCC backend (<code className="font-mono text-slate-200">sentinel-pcc up</code>) to view real service metrics.
+        </div>
+      ) : (
+      <>
       <div className="inset-surface mb-4 overflow-x-auto overscroll-contain p-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
           <span className="font-medium text-slate-300">
@@ -509,6 +524,8 @@ export function TopologyHealthPanel({
           );
         })}
       </div>
+      </>
+      )}
     </section>
   );
 }

@@ -33,7 +33,6 @@ import { PoemLedgerPanel } from "./components/PoemLedgerPanel";
 import { SloResiliencePanel } from "./components/SloResiliencePanel";
 import { TopologyHealthPanel } from "./components/TopologyHealthPanel";
 import { WhatIfSimulatorModal } from "./components/WhatIfSimulatorModal";
-import { mockControlPlane } from "./mockData";
 import { getVerdictMeta, safeFixed, triggerTextDownload } from "./utils";
 import type {
   CausalSpan,
@@ -44,6 +43,63 @@ import type {
   SimulateRequest,
   SimulationResult,
 } from "./types";
+
+function createEmptyControlPlaneState(): ControlPlaneState {
+  return {
+    health: {
+      status: "offline",
+      kernel: "sentinel-pcc-tvk",
+      version: "0.1.0",
+      environment: "offline",
+      shadow_mode: false,
+    },
+    telemetry: {
+      snapshot: {
+        snapshot_id: "",
+        captured_at: "",
+        nodes: [],
+        edges: [],
+        spans: [],
+        active_alerts: [],
+      },
+      anomaly_report: {
+        anomalies: [],
+        dedup_keys: [],
+        suppressed_alert_count: 0,
+        max_zscore: 0,
+        suggested_domain: "unknown",
+        is_healthy: true,
+      },
+    },
+    incidents: [],
+    evalSummary: {
+      total_evaluated: 0,
+      avg_overall_eval: 0,
+      causal_valid_rate: 0,
+      avg_grounding_score: 0,
+      taint_pass_rate: 0,
+      n1_pass_rate: 0,
+    },
+    ledger: [],
+    ledgerVerify: { chain_valid: true, errors: [] },
+    eops: [],
+    extensions: {
+      eops: [],
+      telemetry_sources: [],
+      investigators: [],
+      actuators: [],
+      eval_hook_count: [],
+    },
+    monitorStatus: undefined,
+    shadowMode: false,
+  };
+}
+
+const EMPTY_DIAGNOSTICS: DeveloperDiagnosticsState = {
+  sloStatus: null,
+  resilienceStatus: null,
+  inventory: [],
+};
 
 interface StatusBanner {
   tone: "info" | "success" | "warn" | "error";
@@ -81,12 +137,8 @@ function sortIncidentsNewestFirst(incidents: IncidentRecord[]): IncidentRecord[]
 }
 
 export function App() {
-  const [state, setState] = useState<ControlPlaneState>(() =>
-    mockControlPlane.getSnapshotWithFreshTimestamp()
-  );
-  const [diagnostics, setDiagnostics] = useState<DeveloperDiagnosticsState>(() =>
-    mockControlPlane.getDiagnosticsPreview()
-  );
+  const [state, setState] = useState<ControlPlaneState>(() => createEmptyControlPlaneState());
+  const [diagnostics, setDiagnostics] = useState<DeveloperDiagnosticsState>(EMPTY_DIAGNOSTICS);
   const [isLive, setIsLive] = useState<boolean>(false);
   const [autoPoll, setAutoPoll] = useState<boolean>(true);
   const [fastHold, setFastHold] = useState<boolean>(true);
@@ -215,13 +267,12 @@ export function App() {
         } else {
           setIsLive(false);
           wasLiveRef.current = false;
-          setDiagnostics(mockControlPlane.getDiagnosticsPreview());
-          if (firstProbeRef.current) {
-            setStatusBanner({
-              tone: "warn",
-              text: "Control plane unreachable; running interactive Offline Preview simulator.",
-            });
-          }
+          setState(createEmptyControlPlaneState());
+          setDiagnostics(EMPTY_DIAGNOSTICS);
+          setStatusBanner({
+            tone: "error",
+            text: "Control plane unreachable. Start the live backend (sentinel-pcc up) and click Reconnect.",
+          });
         }
       } finally {
         if (gen === syncGenRef.current) {
@@ -364,26 +415,9 @@ export function App() {
       return;
     }
 
-    // Offline Preview deterministic simulation
-    const { incident, state: nextState } = mockControlPlane.trigger(scenario, fastHold);
-    nextState.incidents = sortIncidentsNewestFirst(nextState.incidents);
-    setState(nextState);
-    setDiagnostics(mockControlPlane.getDiagnosticsPreview());
-    cacheIncidentSpans(nextState.incidents, nextState.telemetry.snapshot.spans);
-    setSelectedIncidentId(incident.incident_id);
-    const previewVerdictLabel =
-      getVerdictMeta(incident.verdict.status).humanLabel ?? incident.verdict.status;
     setStatusBanner({
-      tone:
-        incident.verdict.status === "approved_auto"
-          ? "success"
-          : incident.verdict.status === "awaiting_hitl"
-          ? "warn"
-          : "error",
-      text: `[Preview] ${previewVerdictLabel}: checked in ${safeFixed(
-        incident.verdict.verified_latency_ms,
-        2
-      )}ms (${incident.execution_status})`,
+      tone: "error",
+      text: "Control plane is offline. Start the backend server to run scenarios against live telemetry.",
     });
     setBusyScenario(null);
   };
@@ -398,7 +432,7 @@ export function App() {
         await syncLiveState(true);
         setStatusBanner({
           tone: "success",
-          text: "Sandbox reset to healthy baseline (3/3 replicas, normal pool utilization).",
+          text: "Telemetry baseline restored and active demo incidents cleared.",
         });
       } catch (err) {
         const rawMsg = err instanceof Error ? err.message : "Reset failed";
@@ -412,14 +446,9 @@ export function App() {
       return;
     }
 
-    const { state: resetState } = mockControlPlane.reset();
-    setState(resetState);
-    setDiagnostics(mockControlPlane.getDiagnosticsPreview());
-    setSelectedIncidentId(null);
-    setCachedSpansByIncident({});
     setStatusBanner({
-      tone: "success",
-      text: "[Preview] Sandbox reset to healthy baseline.",
+      tone: "error",
+      text: "Control plane is offline. Start the backend server to reset live state.",
     });
     setBusyScenario(null);
   };
@@ -469,12 +498,9 @@ export function App() {
       return;
     }
 
-    const { result, state: nextState } = mockControlPlane.scan(fastHold);
-    setState(nextState);
-    setDiagnostics(mockControlPlane.getDiagnosticsPreview());
     setStatusBanner({
-      tone: result.anomalies === 0 ? "success" : "info",
-      text: `[Preview] Service scan complete (${result.anomalies} anomalies found).`,
+      tone: "error",
+      text: "Control plane is offline. Start the backend server to scan live services.",
     });
     setBusyScenario(null);
   };
@@ -509,20 +535,9 @@ export function App() {
       return;
     }
 
-    const { incident, state: nextState } = mockControlPlane.approve(
-      verdictId,
-      operator,
-      fastHold
-    );
-    nextState.incidents = sortIncidentsNewestFirst(nextState.incidents);
-    setState(nextState);
-    setDiagnostics(mockControlPlane.getDiagnosticsPreview());
-    if (incident) {
-      setSelectedIncidentId(incident.incident_id);
-    }
     setStatusBanner({
-      tone: "success",
-      text: `[Preview] HITL approved by ${operator}; hold-window verified healthy recovery.`,
+      tone: "error",
+      text: "Control plane is offline. Cannot execute HITL approval without live backend.",
     });
     setIsHitlActionPending(false);
   };
@@ -554,20 +569,9 @@ export function App() {
       return;
     }
 
-    const { incident, state: nextState } = mockControlPlane.reject(
-      verdictId,
-      operator,
-      reason
-    );
-    nextState.incidents = sortIncidentsNewestFirst(nextState.incidents);
-    setState(nextState);
-    setDiagnostics(mockControlPlane.getDiagnosticsPreview());
-    if (incident) {
-      setSelectedIncidentId(incident.incident_id);
-    }
     setStatusBanner({
-      tone: "warn",
-      text: `[Preview] HITL vetoed by ${operator}; logged to PoEM ledger.`,
+      tone: "error",
+      text: "Control plane is offline. Cannot record HITL veto without live backend.",
     });
     setIsHitlActionPending(false);
   };
@@ -587,7 +591,7 @@ export function App() {
       return;
     }
 
-    setSimResult(mockControlPlane.simulateRemediation(req));
+    setSimError("Control plane is offline. Connect to the live backend to run TVK gate simulations.");
     setIsSimulating(false);
   };
 
@@ -633,18 +637,10 @@ export function App() {
       return;
     }
 
-    const previewPack = mockControlPlane.getEvidencePack(incidentId);
-    if (previewPack) {
-      triggerTextDownload(
-        `${incidentId}-evidence-pack.json`,
-        JSON.stringify(previewPack, null, 2),
-        "application/json;charset=utf-8"
-      );
-      setStatusBanner({
-        tone: "success",
-        text: `[Preview] Exported forensic evidence pack for ${incidentId}.`,
-      });
-    }
+    setStatusBanner({
+      tone: "error",
+      text: "Control plane is offline. Connect to the live backend to export forensic packs.",
+    });
   };
 
   const handleExportLedgerChain = async () => {
@@ -669,21 +665,10 @@ export function App() {
       return;
     }
 
-    triggerTextDownload(
-      "sentinel-poem-ledger-export.json",
-      JSON.stringify(
-        {
-          kernel: state.health.kernel,
-          chain_valid: state.ledgerVerify.chain_valid,
-          errors: state.ledgerVerify.errors,
-          entry_count: state.ledger.length,
-          entries: state.ledger,
-        },
-        null,
-        2
-      ),
-      "application/json;charset=utf-8"
-    );
+    setStatusBanner({
+      tone: "error",
+      text: "Control plane is offline. Connect to the live backend to export the PoEM ledger.",
+    });
   };
 
   const selectedIncident = useMemo(() => {
@@ -696,11 +681,11 @@ export function App() {
   }, [state.incidents, selectedIncidentId]);
 
   const telemetryAgeSec = useMemo(() => {
-    if (!isLive) {
-      return 0.4;
+    if (!isLive || !state.telemetry.snapshot.captured_at) {
+      return null;
     }
     const capturedMs = Date.parse(state.telemetry.snapshot.captured_at);
-    if (Number.isNaN(capturedMs)) return 0.0;
+    if (Number.isNaN(capturedMs)) return null;
     return Math.max(0, (nowMs - capturedMs) / 1000);
   }, [isLive, nowMs, state.telemetry.snapshot.captured_at]);
 

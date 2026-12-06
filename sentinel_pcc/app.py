@@ -32,6 +32,7 @@ from sentinel_pcc.latch import ErlangRecurrenceLatch
 from sentinel_pcc.ledger import PoEMLedger
 from sentinel_pcc.remediation.actuator import strict_secrets_required, validate_secret
 from sentinel_pcc.taint import SignedInventoryRegistry, TaintValidationError
+from sentinel_pcc.telemetry.live_host import RuntimeRequestTracker
 from sentinel_pcc.tvk import TrustedVerificationKernel
 
 _STRICT_CSP = (
@@ -415,6 +416,19 @@ def create_app(state: KernelState | None = None, *, wire: bool = True) -> FastAP
         lifespan=_lifespan,
     )
     app.state.kernel = ks
+    request_tracker = RuntimeRequestTracker()
+    app.state.request_tracker = request_tracker
+
+    @app.middleware("http")
+    async def runtime_metrics_middleware(request: Request, call_next):
+        started = request_tracker.begin_request()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            return response
+        finally:
+            request_tracker.end_request(started, status_code)
 
     cors_origins = resolve_cors_origins()
     cors_regex = resolve_cors_origin_regex()
