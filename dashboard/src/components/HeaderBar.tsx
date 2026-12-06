@@ -24,13 +24,20 @@ import {
   Zap,
 } from "lucide-react";
 import { normalizeControlPlaneBaseUrl } from "../api";
-import type { HealthResponse, LedgerVerifyResult, MonitorStatus } from "../types";
+import type {
+  HealthResponse,
+  LedgerVerifyResult,
+  MonitorStatus,
+  RuntimeCapabilities,
+} from "../types";
 import { safeFixed } from "../utils";
 
 interface HeaderBarProps {
   isLive: boolean;
+  sseConnected?: boolean;
   authRequired?: boolean;
   health: HealthResponse;
+  capabilities?: RuntimeCapabilities;
   monitorStatus?: MonitorStatus;
   telemetryAgeSec: number | null;
   ledgerVerify: LedgerVerifyResult;
@@ -62,8 +69,10 @@ interface HeaderBarProps {
 
 export function HeaderBar({
   isLive,
+  sseConnected = false,
   authRequired = false,
   health,
+  capabilities,
   monitorStatus,
   telemetryAgeSec,
   ledgerVerify,
@@ -200,7 +209,7 @@ export function HeaderBar({
             {isLive && !authRequired ? (
               <span className="inline-flex items-center gap-1.5 rounded border border-[#2ECC71]/35 bg-[#2ECC71]/10 px-2 py-0.5 text-xs font-medium text-[#6EE7B7]">
                 <Wifi className="h-3 w-3 text-[#2ECC71]" aria-hidden="true" />
-                <span>Connected</span>
+                <span>{sseConnected ? "Live Stream" : "Connected"}</span>
               </span>
             ) : authRequired ? (
               <span className="inline-flex items-center gap-1.5 rounded border border-[#FF9900]/45 bg-[#FF9900]/15 px-2 py-0.5 text-xs font-medium text-[#FFB84D]">
@@ -376,13 +385,24 @@ export function HeaderBar({
 
             {monitorStatus && (
               <span className="inline-flex items-center gap-1.5 rounded border border-[#2A3441] bg-[#0F1B2A] px-2 py-1 font-mono text-[11px] text-[#CBD5E1]">
-                {monitorStatus.running ? `Auto-Scan every ${monitorStatus.interval_sec}s` : "Manual Scan"} | AI: {monitorStatus.llm_provider}
+                {monitorStatus.running ? `Auto-Scan every ${monitorStatus.interval_sec}s` : "Manual Scan"} |{" "}
+                {capabilities?.llm_is_live
+                  ? `AI: Live ${monitorStatus.llm_provider}`
+                  : `AI: Offline Rule Engine (${monitorStatus.llm_provider})`}
+              </span>
+            )}
+
+            {capabilities && (
+              <span className="inline-flex items-center gap-1.5 rounded border border-[#2A3441] bg-[#0F1B2A] px-2 py-1 font-mono text-[11px] text-[#CBD5E1]">
+                Target: {capabilities.sandbox_mode} | WORM:{" "}
+                {capabilities.worm_checkpoint_active ? capabilities.worm_checkpoint_mode : "local WAL only"} |{" "}
+                MFA: {capabilities.mfa_enabled ? "on" : "off"}
               </span>
             )}
 
             {lastVerdictLatencyMs !== null && Number.isFinite(lastVerdictLatencyMs) && (
               <span className="inline-flex items-center gap-1 rounded border border-[#2ECC71]/35 bg-[#2ECC71]/10 px-2 py-1 font-mono text-[11px] tabular-nums text-[#6EE7B7]">
-                Check Time: {safeFixed(lastVerdictLatencyMs, 2)}ms (&lt;50ms target)
+                TVK Check: {safeFixed(lastVerdictLatencyMs, 2)}ms (&lt;50ms budget)
               </span>
             )}
           </div>

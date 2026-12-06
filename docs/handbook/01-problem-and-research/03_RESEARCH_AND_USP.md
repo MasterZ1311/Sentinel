@@ -39,4 +39,4 @@ Reproducible anytime via `python experiments/run_all.py` (see [`docs/EXP_RESULTS
 - **`EXP-02` (Outage Storm & DORA):** `94.29%` (`545/578`) repeat OOM LLM suppression, `0.0%` (`0/38`) transient burst misfires, `\$0.05636` expected / `\$0.09040` 2-retry ceiling COGS (`\$0.00` in `mock`), `100.0%` (`104/104`) EU DORA Art. 17/19 completeness.
 - **`EXP-03` (Adversarial Red Team):** `0.0%` (`0/35`) bypass rate across `20` `AI Oops` + `15` `FARMA` tests, `100.0%` (`15/15`) clean pass rate, `0.3197 ms` `p99` @ `3,532.9 req/s`.
 - **`EXP-04` (Noisy CPB Benchmark):** `100.0%` (`40/40`) valid CPBs in `<= 0.00306 s` (`mock`), `+52.5 pp` safe stabilization lift over threshold baseline (`100.0%` vs `47.5%`), **`0.0%` (`0/40`) unsafe actions executed** (vs `52.5%` threshold baseline and `57.5%` raw LLM).
-- **Test Suite:** `124/124` passing backend `pytest` tests (`python -m pytest -q`), `12/12` dashboard unit tests (`npm test`), and `3/3` desktop smoke tests (`node --test`).
+- **Test Suite:** `128/128` passing backend `pytest` tests (`python -m pytest -q`), `14/14` dashboard unit tests (`npm test`), and `3/3` desktop smoke tests (`node --test`).

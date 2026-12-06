@@ -1,6 +1,11 @@
 import { Cpu, Database, FlaskConical, GitBranch, Globe, HardDrive, Layers, Server } from "lucide-react";
 import { computeTopologyLayout } from "../topologyLayout";
-import type { IncidentRecord, ServiceNode, TelemetrySnapshot } from "../types";
+import type {
+  IncidentRecord,
+  ServiceNode,
+  TelemetryHistoryPoint,
+  TelemetrySnapshot,
+} from "../types";
 import {
   classifyNodeHealth,
   formatPct,
@@ -11,6 +16,7 @@ import {
 
 interface TopologyHealthPanelProps {
   snapshot: TelemetrySnapshot;
+  telemetryHistory?: TelemetryHistoryPoint[];
   activeIncident: IncidentRecord | null;
   selectedServiceId?: string | null;
   onSelectService?: (serviceId: string | null) => void;
@@ -73,8 +79,24 @@ function isCausalEdge(source: string, target: string, causalPath: string[]): boo
   return false;
 }
 
+function renderSparklinePoints(values: number[], maxVal: number): string {
+  if (values.length < 2) return "";
+  const w = 112;
+  const h = 24;
+  const safeMax = maxVal > 0 ? maxVal : 1;
+  return values
+    .map((val, idx) => {
+      const x = (idx / (values.length - 1)) * w;
+      const clamped = Math.max(0, Math.min(safeMax, Number.isFinite(val) ? val : 0));
+      const y = h - 2 - (clamped / safeMax) * (h - 4);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+}
+
 export function TopologyHealthPanel({
   snapshot,
+  telemetryHistory = [],
   activeIncident,
   selectedServiceId = null,
   onSelectService,
@@ -133,6 +155,75 @@ export function TopologyHealthPanel({
           </span>
         </div>
       </div>
+
+      {/* Observed Session Telemetry Trend Strip */}
+      {telemetryHistory.length >= 2 && (
+        <div className="mb-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          {[
+            {
+              key: "cpu",
+              label: "Avg CPU Trend",
+              stroke: "#38BDF8",
+              values: telemetryHistory.map((p) => p.avg_cpu_util * 100),
+              max: 100,
+              display: `${safeFixed(telemetryHistory[telemetryHistory.length - 1].avg_cpu_util * 100, 1)}%`,
+            },
+            {
+              key: "mem",
+              label: "Peak Mem Trend",
+              stroke: "#2ECC71",
+              values: telemetryHistory.map((p) => p.max_mem_util * 100),
+              max: 100,
+              display: `${safeFixed(telemetryHistory[telemetryHistory.length - 1].max_mem_util * 100, 1)}%`,
+            },
+            {
+              key: "p99",
+              label: "Peak p99 Latency",
+              stroke: "#FF9900",
+              values: telemetryHistory.map((p) => p.max_p99_ms),
+              max: Math.max(300, ...telemetryHistory.map((p) => p.max_p99_ms)),
+              display: `${safeFixed(telemetryHistory[telemetryHistory.length - 1].max_p99_ms, 0)}ms`,
+            },
+            {
+              key: "pool",
+              label: "Peak Pool Load",
+              stroke: "#F59E0B",
+              values: telemetryHistory.map((p) => p.max_pool_ratio * 100),
+              max: 100,
+              display: `${safeFixed(telemetryHistory[telemetryHistory.length - 1].max_pool_ratio * 100, 1)}%`,
+            },
+          ].map((metric) => (
+            <div
+              key={metric.key}
+              title={`Real observed session metrics over ${telemetryHistory.length} snapshots`}
+              className="inset-surface flex items-center justify-between gap-2 px-3 py-2"
+            >
+              <div className="min-w-0">
+                <div className="text-[11px] text-[#94A3B8]">{metric.label}</div>
+                <div className="font-mono text-xs font-semibold tabular-nums text-white">
+                  {metric.display}
+                </div>
+              </div>
+              <svg
+                width={112}
+                height={24}
+                viewBox="0 0 112 24"
+                aria-hidden="true"
+                className="shrink-0 overflow-visible"
+              >
+                <polyline
+                  fill="none"
+                  stroke={metric.stroke}
+                  strokeWidth={1.75}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points={renderSparklinePoints(metric.values, metric.max)}
+                />
+              </svg>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Directed Dependency Topology Graph */}
       {sortedNodes.length === 0 ? (

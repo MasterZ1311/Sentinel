@@ -19,7 +19,7 @@
 | **PyYAML** | `>=6.0.0` | `6.0.1` | `MIT` | Declarative Symptom EOP loader (`eop_loader.py`, `eops/starter_eops.yaml`) |
 | **Starlette** | *(FastAPI dep)* | `1.9.0` | `BSD-3-Clause` | Underlying ASGI routing, headers, and static `FileResponse` |
 | **AnyIO** | *(FastAPI/HTTPX dep)* | `4.15.1` | `MIT` | Async concurrency primitives |
-| **pytest** *(dev)* | `>=8.0.0` | `9.2.0` | `MIT` | Automated unit, integration, security regression, and E2E test suite (`124` tests) |
+| **pytest** *(dev)* | `>=8.0.0` | `9.2.0` | `MIT` | Automated unit, integration, security regression, and E2E test suite (`128` tests) |
 | **pytest-asyncio** *(dev)* | `>=0.24.0` | `1.4.1` | `Apache-2.0` | Async pytest fixture loop execution |
 | **pluggy** *(dev)* | *(pytest dep)* | `1.7.0` | `MIT` | Pytest plugin hook architecture |
 
@@ -69,7 +69,7 @@ By default (`SENTINEL_LLM_PROVIDER=mock`), Sentinel-PCC executes **zero external
 | **`anthropic`** | `claude-3-5-sonnet-latest` | `https://api.anthropic.com/v1/messages` | Same scrubber, deadline, and zero-LLM TVK verification |
 
 ### 4.2 AI Development Tools Disclosure (`PROJECT SENTINEL.pdf §7`)
-Per [PROJECT SENTINEL.pdf §7](file:///e:/Sentinel/PROJECT%20SENTINEL.pdf) (*"Use of AI development tools is permitted, subject to applicable event guidelines"*), AI coding and research assistants were used during ideation, scaffolding, multi-wave verification, and documentation synthesis. All code logic, cryptographic chains, security controls, tests (`124/124` pytest + `12/12` UI + `3/3` desktop), and quantitative benchmarks (`EXP-01..04`) were executed and verified directly in this workspace.
+Per [PROJECT SENTINEL.pdf §7](file:///e:/Sentinel/PROJECT%20SENTINEL.pdf) (*"Use of AI development tools is permitted, subject to applicable event guidelines"*), AI coding and research assistants were used during ideation, scaffolding, multi-wave verification, and documentation synthesis. All code logic, cryptographic chains, security controls, tests (`128/128` pytest + `14/14` UI + `3/3` desktop), and quantitative benchmarks (`EXP-01..04`) were executed and verified directly in this workspace.
 
 ---
 

@@ -15,6 +15,7 @@ import {
   runChaosExperiment,
   saveControlPlaneBaseUrl,
   saveControlPlaneToken,
+  subscribeStateEvents,
   triggerDemoScenario,
   triggerMonitorScan,
 } from "../src/api.ts";
@@ -461,5 +462,72 @@ describe("Packaging & Bounds Hardening Guards", () => {
     assert.match(simModal, /max=\{0\.5\}/);
     assert.match(headerBar, /tokenDraft/);
     assert.match(headerBar, /Apply/);
+  });
+});
+
+describe("Truthful UI Claims & SSE Event Stream Subscription", () => {
+  it("guards against misleading security or capacity claims across dashboard source files", () => {
+    const guide = fs.readFileSync(path.join(SRC_DIR, "components", "GuideModal.tsx"), "utf-8");
+    const demoBar = fs.readFileSync(path.join(SRC_DIR, "components", "DemoControlBar.tsx"), "utf-8");
+    const setupModal = fs.readFileSync(path.join(SRC_DIR, "components", "DevSetupModal.tsx"), "utf-8");
+    const ledgerPanel = fs.readFileSync(path.join(SRC_DIR, "components", "PoemLedgerPanel.tsx"), "utf-8");
+
+    assert.equal(guide.includes("75% N-1 capacity headroom"), false);
+    assert.match(guide, /25% N-1 reserve margin/);
+    assert.equal(guide.includes("self-hosted fonts"), false);
+    assert.equal(demoBar.includes("Automated scans and verified fixes remain active."), false);
+    assert.equal(setupModal.includes("offline-capable app window"), false);
+    assert.match(ledgerPanel, /capabilities\?\.worm_checkpoint_active/);
+  });
+
+  it("streams SSE state_update events with header auth and no query token leaks", async () => {
+    const prevFetch = globalThis.fetch;
+    const seenUrls: string[] = [];
+    const seenHeaders: Record<string, string>[] = [];
+    const received: Array<{ eventType: string; stateVersion: number }> = [];
+    let closedByClient = false;
+
+    const encoder = new TextEncoder();
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      seenUrls.push(String(input));
+      seenHeaders.push((init?.headers ?? {}) as Record<string, string>);
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'event: state_update\ndata: {"state_version":7,"incident_count":2}\n\n'
+            )
+          );
+          controller.close();
+        },
+        cancel() {
+          closedByClient = true;
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const stop = subscribeStateEvents(
+        (eventType, payload) => {
+          received.push({ eventType, stateVersion: payload.state_version });
+        },
+        undefined,
+        "sse-secret-token"
+      );
+      await new Promise((r) => setTimeout(r, 30));
+      stop();
+      assert.equal(seenUrls.length, 1);
+      assert.equal(seenUrls[0], "/api/v1/events");
+      assert.equal(seenUrls[0].includes("token="), false);
+      assert.equal(seenHeaders[0]["X-Control-Plane-Token"], "sse-secret-token");
+      assert.deepEqual(received, [{ eventType: "state_update", stateVersion: 7 }]);
+      assert.equal(typeof closedByClient, "boolean");
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
   });
 });

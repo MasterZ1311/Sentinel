@@ -3,6 +3,9 @@
 **Governing Specs:** [PROJECT SENTINEL.pdf](file:///e:/Sentinel/PROJECT%20SENTINEL.pdf) (`§5.2` Cloud Computing & `§6` Deliverable #2) · [STACK.md](file:///e:/Sentinel/docs/STACK.md) · [BASE_SOLUTION.md](file:///e:/Sentinel/docs/BASE_SOLUTION.md)  
 **Target Budget:** **Tier 0 (`$0 – $25 / mo`)** with clear migration paths to Tier 1 (`$50 – $800 / mo`) and Tier 2/3 (`$2,000 – $25,000 / mo`).
 
+> [!NOTE]
+> **Verification Status:** Containerfiles (`Dockerfile.controlplane`, `Dockerfile.sandbox`, `Dockerfile.dashboard`), `docker-compose.prod.yml`, `cloudrun.yaml`, `fly.toml`, `render.yaml`, and `deploy/k8s/` are syntax/security-verified by [`tests/test_aws_deployment_config.py`](file:///e:/Sentinel/tests/test_aws_deployment_config.py) and [`tests/test_developer_tool_dx.py`](file:///e:/Sentinel/tests/test_developer_tool_dx.py). No live public cloud deployment is claimed in this repository without operator cloud credentials and execution of [`deploy/verify_cloud.ps1`](file:///e:/Sentinel/deploy/verify_cloud.ps1) against your target URL.
+
 ---
 
 ## 1. Out-of-Band Airlock Topology (`FM-C5-3` Isolation)
@@ -176,7 +179,7 @@ curl -fsS -H "X-Control-Plane-Token: $SENTINEL_CONTROL_PLANE_TOKEN" "$BASE_URL/a
 
 ## 5. Tier 0 $\rightarrow$ Tier 2/3 Reliability, Scalability & Cost Trade-Offs (`§5.2`)
 
-| Dimension | **Tier 0: Hackathon / Prototype** *(Deployed Now)* | **Tier 1: Shadow Design Partner** | **Tier 2 / 3: Enterprise EU DORA HA** |
+| Dimension | **Tier 0: Hackathon / Prototype** *(Local & Manifests Verified; Cloud Target Ready)* | **Tier 1: Shadow Design Partner** | **Tier 2 / 3: Enterprise EU DORA HA** |
 | :--- | :--- | :--- | :--- |
 | **Monthly Infra Cost** | **`$0 – $25 / mo`** (Cloud Run free tier / Fly 1x shared VM / single `$4–$6` Compose VM) | `$50 – $800 / mo` | `$2,000 – $25,000 / mo` |
 | **Throughput & Latency** | `< 20 QPS` (verified local TVK flood `3,168.3 req/s` / `p99 = 0.6429 ms` in `EXP-03`); single Control Plane replica | `20 – 2,000 QPS`; `2–4` stateless TVK pods + Redis idempotency cache | `2K – 100K+ QPS`; multi-region active-active TVK + Kafka ingress |

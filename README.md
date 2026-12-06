@@ -10,9 +10,9 @@ Out-of-band, zero-LLM verification airlock and autonomous remediation control pl
   - `ledger.py`: Tamper-evident `PoEM`-style `HMAC-SHA256` SQLite WAL + JSONL chained ledger with persistent `tvk_idempotency` and `verdict_bindings`.
   - `latch.py`: Erlang `MaxR`/`MaxT` signature-keyed Anti-Masking Recurrence Latch.
   - `tvk.py` & `app.py`: Zero-LLM Trusted Verification Kernel + FastAPI Control Plane (`X-Control-Plane-Token` on all mutating routes including `POST /api/v1/verify` and `POST /api/v1/incidents/{id}/approve`, plus rate limiting and `prod` read-auth default).
-  - `telemetry/`, `investigator/`, `remediation/`, `wiring.py`: Prometheus/OTel collector (lazy-isolated from `sandbox/`), PII-scrubbed GenAI investigator with deterministic fallback, Symptom EOP YAML loader, hold-window verifier with guaranteed rollback, and EU DORA compliance hook.
+  - `telemetry/`, `investigator/`, `remediation/`, `orchestrator.py`, `api_routes.py`, `runtime_caps.py`, `wiring.py`: Prometheus/OTel collector (lazy-isolated from `sandbox/`), PII-scrubbed GenAI investigator with deterministic fallback, Symptom EOP YAML loader, hold-window verifier with guaranteed rollback, EU DORA compliance hook, live SSE state streaming (`/api/v1/events`), and truthful runtime capability reporting.
 - **`sandbox/`**: Out-of-band 3-tier microservice fault simulator (`api-gateway -> orders-service -> orders-db / session-cache`).
-- **`dashboard/`**: React + Vite + Tailwind **Installable Web App (PWA)** & operator cockpit (`manifest.webmanifest`, `sw.js`, `offline.html`) with live polling (`/api/v1/state`), Command Palette (`Ctrl+K` / `⌘K`), Topology DAG, HITL Proof Card, **SLOs & Resilience** diagnostics, **What-If Simulator**, and PoEM audit ledger.
+- **`dashboard/`**: React + Vite + Tailwind **Installable Web App (PWA)** & operator cockpit (`manifest.webmanifest`, `sw.js`, `offline.html`) with live SSE event streaming (`/api/v1/events`) + adaptive polling, observed telemetry trend sparklines, Command Palette (`Ctrl+K` / `⌘K`), Topology DAG, HITL Proof Card, **SLOs & Resilience** diagnostics, **What-If Simulator**, and PoEM audit ledger.
 - **`launchers/`**: Native desktop launch scripts & OS installers for **Windows** (`launchers/windows/Sentinel-PCC.cmd`, `Install-Windows-App.ps1`), **macOS** (`launchers/macos/Sentinel-PCC.command`, `build_macos_app.sh` `.app` Spotlight bundle + `launchd` plist), and **Linux** (`launchers/linux/sentinel-pcc.sh`, `.desktop` installer).
 - **`desktop/`**: Cross-platform **Electron** desktop shell (`sentinel-pcc-desktop`) with tray controls, native menu shortcuts, `contextIsolation`/`sandbox` hardening, and `electron-builder.yml` packaging for Windows NSIS, macOS DMG/ZIP, and Linux AppImage/DEB.
 - **`deploy/`**: Production Docker Compose (`Caddy` + `controlplane` + `target-sandbox`), Kubernetes (`deploy/k8s/`), Cloud Run (`maxScale=1` single-writer SQLite), Fly.io, and Render manifests.
@@ -26,7 +26,8 @@ Sentinel-PCC runs like Docker Desktop / GitHub CLI — use it from the terminal,
    ```powershell
    pip install -e .
    sentinel-pcc --version
-   sentinel-pcc up --app          # Starts control plane + sandbox and opens native app window
+   sentinel-pcc up --app          # Starts control plane (:8000) + sandbox (:8010) and opens native app window
+   sentinel-pcc up --live-host    # Samples local host CPU/RAM/TCP metrics instead of sandbox
    sentinel-pcc status            # Checks live health & PoEM HMAC ledger chain integrity
    sentinel-pcc open              # Attaches to an already-running local/remote control plane
    sentinel-pcc completion powershell | Out-String | Invoke-Expression

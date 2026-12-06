@@ -17,6 +17,7 @@ param(
     [string]$ConfigPath = "",
     [string]$PythonExe = "",
     [switch]$NoSandbox,
+    [switch]$LiveHost,
     [switch]$BrowserOnly,
     [switch]$Headless,
     [switch]$Stop
@@ -168,8 +169,11 @@ if ([string]::IsNullOrWhiteSpace($env:SENTINEL_LLM_PROVIDER)) {
 if ($NoSandbox) {
     $env:SENTINEL_SANDBOX_MODE = "memory"
 }
-elseif ([string]::IsNullOrWhiteSpace($env:SENTINEL_SANDBOX_MODE)) {
+elseif ($LiveHost) {
     $env:SENTINEL_SANDBOX_MODE = "live"
+}
+elseif ([string]::IsNullOrWhiteSpace($env:SENTINEL_SANDBOX_MODE)) {
+    $env:SENTINEL_SANDBOX_MODE = "http"
 }
 if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
     if (-not (Test-Path $ConfigPath)) {

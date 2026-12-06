@@ -31,12 +31,44 @@ export type DemoScenarioId =
   | "traffic_spike"
   | "repeat_oom_latch";
 
+export interface RuntimeCapabilities {
+  environment: string;
+  sandbox_mode: string;
+  actuator_mode: string;
+  llm_provider: string;
+  llm_model: string;
+  llm_is_live: boolean;
+  mfa_enabled: boolean;
+  signed_hitl_required: boolean;
+  read_auth_required: boolean;
+  ingest_token_configured: boolean;
+  approver_token_configured: boolean;
+  worm_checkpoint_active: boolean;
+  worm_checkpoint_mode: "none" | "local_dir" | "s3_kms" | string;
+  autonomous_monitor_enabled: boolean;
+  autonomous_monitor_running: boolean;
+  shadow_mode: boolean;
+  demo_endpoints_enabled: boolean;
+}
+
+export interface TelemetryHistoryPoint {
+  captured_at: string;
+  avg_cpu_util: number;
+  max_mem_util: number;
+  max_p99_ms: number;
+  max_pool_ratio: number;
+  healthy_services: number;
+  total_services: number;
+  max_zscore: number;
+}
+
 export interface HealthResponse {
   status: string;
   kernel: string;
   version: string;
   environment?: string;
   shadow_mode?: boolean;
+  capabilities?: RuntimeCapabilities;
 }
 
 export interface ServiceNode {
@@ -286,6 +318,7 @@ export interface ExtensionsSummary {
 export interface ControlPlaneState {
   health: HealthResponse;
   telemetry: TelemetrySnapshotPayload;
+  telemetryHistory?: TelemetryHistoryPoint[];
   incidents: IncidentRecord[];
   evalSummary: EvalSummary;
   ledger: PoEMLedgerEntry[];
@@ -294,6 +327,7 @@ export interface ControlPlaneState {
   extensions: ExtensionsSummary;
   monitorStatus?: MonitorStatus;
   shadowMode?: boolean;
+  capabilities?: RuntimeCapabilities;
 }
 
 export interface MonitorScanResult {

@@ -10,7 +10,7 @@
 - **Pre-built UI Bundle:** [`dashboard/dist/index.html`](../../../dashboard/dist/index.html) is served at `/` by [`sentinel_pcc/ui_routes.py`](../../../sentinel_pcc/ui_routes.py). Rebuild after any `dashboard/src/` edit via `npm --prefix dashboard run build`.
 
 ```powershell
-# Run full unit, integration, security & E2E test suite (expects 124 passed)
+# Run full unit, integration, security & E2E test suite (expects 128 passed)
 python -m pytest -q
 
 # Run full quantitative benchmark gauntlet (EXP-01..04)

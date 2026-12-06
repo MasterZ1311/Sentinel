@@ -31,6 +31,7 @@ from sentinel_pcc.extensions import ExtensionRegistry, build_default_registry
 from sentinel_pcc.latch import ErlangRecurrenceLatch
 from sentinel_pcc.ledger import PoEMLedger
 from sentinel_pcc.remediation.actuator import strict_secrets_required, validate_secret
+from sentinel_pcc.runtime_caps import env_flag, inspect_runtime_capabilities, read_auth_enabled
 from sentinel_pcc.taint import SignedInventoryRegistry, TaintValidationError
 from sentinel_pcc.telemetry.live_host import RuntimeRequestTracker
 from sentinel_pcc.tvk import TrustedVerificationKernel
@@ -356,14 +357,7 @@ def mark_totp_used(
             _USED_TOTP_CODES.popitem(last=False)
 
 
-def read_auth_enabled() -> bool:
-    """Return True when read endpoints require X-Control-Plane-Token (default True in prod)."""
-    raw = os.getenv("SENTINEL_REQUIRE_AUTH_FOR_READS", "").strip().lower()
-    if raw in ("1", "true", "yes"):
-        return True
-    if raw in ("0", "false", "no"):
-        return False
-    return os.getenv("SENTINEL_ENV", "sandbox").lower() == "prod"
+# read_auth_enabled moved to sentinel_pcc.runtime_caps (imported above)
 
 
 def require_control_plane_token_dep(
@@ -597,17 +591,14 @@ def create_app(state: KernelState | None = None, *, wire: bool = True) -> FastAP
     @app.get("/health")
     async def health() -> dict[str, object]:
         orch = getattr(app.state, "orchestrator", None)
-        shadow_active = (
-            bool(getattr(orch, "shadow_mode", False))
-            if orch is not None
-            else os.getenv("SENTINEL_SHADOW_MODE", "").strip().lower() in ("1", "true", "yes", "on")
-        )
+        caps = inspect_runtime_capabilities(orch=orch, kernel=ks)
         return {
             "status": "ok",
             "kernel": "sentinel-pcc-tvk",
             "version": "0.1.0",
-            "environment": os.getenv("SENTINEL_ENV", "sandbox").lower(),
-            "shadow_mode": shadow_active,
+            "environment": caps["environment"],
+            "shadow_mode": caps["shadow_mode"],
+            "capabilities": caps,
         }
 
     @app.get("/api/v1/inventory", response_model=list[SignedInventoryEntry])

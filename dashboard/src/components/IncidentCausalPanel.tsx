@@ -268,7 +268,12 @@ export function IncidentCausalPanel({
                 <span className="inline-flex items-center gap-1 rounded border border-[#2A3441] bg-[#0F1B2A] px-2 py-0.5 text-slate-300">
                   <Bot className="h-3 w-3 text-[#539FE5]" aria-hidden="true" />
                   {selectedIncident?.ai_diagnostics?.provider
-                    ? `${selectedIncident.ai_diagnostics.provider}/${bundle.ai_model}`
+                    ? selectedIncident.ai_diagnostics.provider === "mock" ||
+                      selectedIncident.ai_diagnostics.provider === "deterministic"
+                      ? `Offline Rule Engine (${selectedIncident.ai_diagnostics.provider}/${bundle.ai_model})`
+                      : selectedIncident.ai_diagnostics.provider === "external_api"
+                      ? `External Caller (${bundle.ai_model})`
+                      : `Live LLM (${selectedIncident.ai_diagnostics.provider}/${bundle.ai_model})`
                     : bundle.ai_model}
                 </span>
                 {selectedIncident?.ai_diagnostics && selectedIncident.ai_diagnostics.scrub_redactions > 0 && (

@@ -2,14 +2,23 @@ import { useRef, useState } from "react";
 import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
 import { Accessibility, Lock, ShieldCheck, Users, X } from "lucide-react";
 
+import type { MonitorStatus, RuntimeCapabilities } from "../types";
+
 interface GuideModalProps {
   open: boolean;
   onClose: () => void;
+  capabilities?: RuntimeCapabilities;
+  monitorStatus?: MonitorStatus;
 }
 
 type GuideTab = "roles" | "accessibility" | "protection";
 
-export function GuideModal({ open, onClose }: GuideModalProps) {
+export function GuideModal({
+  open,
+  onClose,
+  capabilities,
+  monitorStatus,
+}: GuideModalProps) {
   const [tab, setTab] = useState<GuideTab>("roles");
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useDialogFocusTrap(open, dialogRef, onClose);
@@ -167,21 +176,42 @@ export function GuideModal({ open, onClose }: GuideModalProps) {
           {tab === "protection" && (
             <div className="space-y-2.5">
               <div className="rounded border border-[#2A3441] bg-[#0F1B2A] p-3">
-                <div className="font-semibold text-white">1. Scoped Auth, MFA &amp; Edge Protection</div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-white">1. Scoped Auth, Optional MFA &amp; Edge Limits</div>
+                  {capabilities && (
+                    <span className="rounded border border-[#2A3441] bg-[#161E2D] px-2 py-0.5 font-mono text-[10px] text-[#7AB8F5]">
+                      MFA: {capabilities.mfa_enabled ? "Configured" : "Not configured"} | Signed HITL: {capabilities.signed_hitl_required ? "Required" : "Optional"} | Read Auth: {capabilities.read_auth_required ? "Required" : "Open"}
+                    </span>
+                  )}
+                </div>
                 <p className="mt-1 text-[#CBD5E1]">
-                  Mutating APIs verify tokens in constant time (<code className="font-mono text-[#7AB8F5]">hmac.compare_digest</code>), support separate collector (<code className="font-mono text-[#7AB8F5]">SENTINEL_INGEST_TOKEN</code>) vs. approver (<code className="font-mono text-[#7AB8F5]">SENTINEL_APPROVER_TOKEN</code>) scopes with comma/file token rotation, optional TOTP MFA, strict <code className="font-mono text-[#7AB8F5]">HTTP 403</code> demo lockout in prod, and 30 req/10s rate limits (<code className="font-mono text-[#7AB8F5]">HTTP 429</code>).
+                  Mutating APIs verify tokens in constant time (<code className="font-mono text-[#7AB8F5]">hmac.compare_digest</code>), support separate collector (<code className="font-mono text-[#7AB8F5]">SENTINEL_INGEST_TOKEN</code>) vs. approver (<code className="font-mono text-[#7AB8F5]">SENTINEL_APPROVER_TOKEN</code>) scopes with comma/file token rotation, optional TOTP MFA &amp; signed HITL tokens when configured, strict <code className="font-mono text-[#7AB8F5]">HTTP 403</code> demo lockout in prod, and 30 req/10s rate limits (<code className="font-mono text-[#7AB8F5]">HTTP 429</code>).
                 </p>
               </div>
               <div className="rounded border border-[#2A3441] bg-[#0F1B2A] p-3">
-                <div className="font-semibold text-white">2. Zero-LLM Airlock &amp; SSRF Prevention</div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-white">2. Zero-LLM Airlock &amp; SSRF Prevention</div>
+                  {monitorStatus && (
+                    <span className="rounded border border-[#2A3441] bg-[#161E2D] px-2 py-0.5 font-mono text-[10px] text-[#CBD5E1]">
+                      AI: {capabilities?.llm_is_live ? `Live (${monitorStatus.llm_provider})` : `Offline Rule Engine (${monitorStatus.llm_provider})`}
+                    </span>
+                  )}
+                </div>
                 <p className="mt-1 text-[#CBD5E1]">
-                  AI diagnosis stays untrusted. Deterministic guards verify signed inventory, injection markers, anomalous causal span evidence, 75% N-1 capacity headroom, 10s snapshot freshness, a 3-attempt loop lockout, webhook SSRF CIDR/DNS/redirect blocks, and 5-minute replay-bounded webhook signatures.
+                  AI diagnosis stays untrusted. Deterministic guards verify signed inventory, injection markers, anomalous causal span evidence, a 25% N-1 reserve margin (75% max derated utilization, alpha=0.75), 10s snapshot freshness, a 3-attempt loop lockout, webhook SSRF CIDR/DNS/redirect blocks, and 5-minute replay-bounded webhook signatures.
                 </p>
               </div>
               <div className="rounded border border-[#2A3441] bg-[#0F1B2A] p-3">
-                <div className="font-semibold text-white">3. Infrastructure, Scrubbing, CSP &amp; WORM Audit</div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-white">3. Infrastructure, Scrubbing, CSP &amp; Audit Ledger</div>
+                  {capabilities && (
+                    <span className="rounded border border-[#2A3441] bg-[#161E2D] px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                      WORM Checkpoints: {capabilities.worm_checkpoint_active ? capabilities.worm_checkpoint_mode : "Local WAL HMAC Only"}
+                    </span>
+                  )}
+                </div>
                 <p className="mt-1 text-[#CBD5E1]">
-                  Outbound AI prompts strip URL query strings and scrub API keys, JWTs, high-entropy tokens, emails, IPs, and card numbers. Non-root read-only containers run behind strict Content-Security-Policy headers (self-hosted fonts), shared WAL SQLite coordination, async <code className="font-mono text-[#7AB8F5]">202</code> hold workers, and externally anchored WORM/KMS ledger checkpoints.
+                  Outbound AI prompts strip URL query strings and scrub API keys, JWTs, high-entropy tokens, emails, IPs, and card numbers. Containers and static assets enforce strict Content-Security-Policy headers (self-contained assets), shared WAL SQLite coordination, async <code className="font-mono text-[#7AB8F5]">202</code> hold workers, HMAC-SHA256 PoEM chaining, and optional externally anchored WORM/KMS checkpoints when configured.
                 </p>
               </div>
             </div>

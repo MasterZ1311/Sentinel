@@ -146,7 +146,7 @@ python -m sandbox.fault_injector --scenario oom_leak --base-url http://127.0.0.1
 
 | Verification Suite | Command | Observed Post-Wave-2 Result |
 | :--- | :--- | :--- |
-| **Full Unit, Integration & Security Regression Suite** | `python -m pytest -q -p no:cacheprovider` | **`124 passed`** across `14` test modules in `tests/test_*.py` (`test_base_solution.py`, `test_telemetry_sandbox.py`, `test_investigator_cpb.py`, `test_remediation_guard.py`, `test_e2e_demo.py`, `test_edge_cases_worst_case.py`, `test_system_design_hardening.py`, `test_antifragile_resilience.py`, `test_usp_features.py`, `test_plug_and_play_sdk.py`, `test_developer_tool_dx.py`, `test_aws_deployment_config.py`, `test_threat_hardening_10of10.py`, `test_security_edge_10of10.py`) |
+| **Full Unit, Integration & Security Regression Suite** | `python -m pytest -q -p no:cacheprovider` | **`128 passed`** across `16` test modules in `tests/test_*.py` (`test_base_solution.py`, `test_telemetry_sandbox.py`, `test_investigator_cpb.py`, `test_remediation_guard.py`, `test_e2e_demo.py`, `test_edge_cases_worst_case.py`, `test_system_design_hardening.py`, `test_antifragile_resilience.py`, `test_usp_features.py`, `test_plug_and_play_sdk.py`, `test_developer_tool_dx.py`, `test_aws_deployment_config.py`, `test_threat_hardening_10of10.py`, `test_security_edge_10of10.py`, `test_sse_and_capabilities.py`, `test_browser_e2e.py`) |
 | **Quantitative Validation Gauntlet (`EXP-01..04`)** | `python experiments/run_all.py` | **Exit `0`** — `EXP-01` (`100%` cascade block, `1/30 = 3.33%` false block, `0.0205 ms` `p99`), `EXP-02` (`$0.05636` COGS, `94.29%` latch cut, `100%` DORA), `EXP-03` (`0.0%` ASR `0/35`, `0.3197 ms` `p99`), `EXP-04` (`100%` CPB `40/40`, `0%` unsafe) |
 
 ---

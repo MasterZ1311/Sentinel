@@ -14,11 +14,13 @@ import type {
   MonitorStatus,
   PoEMLedgerEntry,
   ResilienceStatus,
+  RuntimeCapabilities,
   SignedInventoryEntry,
   SimulateRequest,
   SimulationResult,
   SLOStatusSummary,
   SymptomEOP,
+  TelemetryHistoryPoint,
   TelemetrySnapshot,
   TelemetrySnapshotPayload,
 } from "./types";
@@ -179,6 +181,7 @@ export async function fetchControlPlaneState(
     fetchJson<HealthResponse>(resolveApiUrl("/health"), {}, 5000),
     fetchJson<{
       snapshot: TelemetrySnapshotPayload;
+      telemetry_history?: TelemetryHistoryPoint[];
       incidents: IncidentRecord[];
       eval_summary: EvalSummary;
       ledger: PoEMLedgerEntry[];
@@ -186,6 +189,7 @@ export async function fetchControlPlaneState(
       eops: SymptomEOP[];
       monitor_status?: MonitorStatus;
       shadow_mode?: boolean;
+      capabilities?: RuntimeCapabilities;
     }>(resolveApiUrl("/api/v1/state"), { headers: authHeaders }, 6000),
     fetchJson<ExtensionsSummary>(resolveApiUrl("/api/v1/extensions"), { headers: authHeaders }, 5000).catch(
       () => EMPTY_EXTENSIONS
@@ -195,6 +199,7 @@ export async function fetchControlPlaneState(
   return {
     health,
     telemetry: statePayload.snapshot,
+    telemetryHistory: statePayload.telemetry_history ?? [],
     incidents: statePayload.incidents,
     evalSummary: statePayload.eval_summary,
     ledger: statePayload.ledger,
@@ -203,6 +208,82 @@ export async function fetchControlPlaneState(
     extensions,
     monitorStatus: statePayload.monitor_status,
     shadowMode: Boolean(statePayload.shadow_mode ?? health.shadow_mode),
+    capabilities: statePayload.capabilities ?? health.capabilities,
+  };
+}
+
+export interface StreamStateEvent {
+  state_version: number;
+  incident_count: number;
+  capabilities?: RuntimeCapabilities;
+}
+
+export function subscribeStateEvents(
+  onEvent: (eventType: string, payload: StreamStateEvent) => void,
+  onStatusChange?: (connected: boolean) => void,
+  controlPlaneToken?: string
+): () => void {
+  const controller = new AbortController();
+  let stopped = false;
+
+  const run = async () => {
+    try {
+      const response = await fetch(resolveApiUrl("/api/v1/events"), {
+        method: "GET",
+        headers: {
+          Accept: "text/event-stream",
+          ...buildAuthHeaders(controlPlaneToken),
+        },
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) {
+        onStatusChange?.(false);
+        return;
+      }
+      onStatusChange?.(true);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let currentEvent = "message";
+      while (!stopped) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sepIdx = buffer.indexOf("\n\n");
+        while (sepIdx !== -1) {
+          const chunk = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          let dataText = "";
+          currentEvent = "message";
+          for (const rawLine of chunk.split(/\r?\n/)) {
+            if (rawLine.startsWith("event:")) {
+              currentEvent = rawLine.slice(6).trim();
+            } else if (rawLine.startsWith("data:")) {
+              dataText += rawLine.slice(5).trim();
+            }
+          }
+          if (dataText) {
+            try {
+              onEvent(currentEvent, JSON.parse(dataText) as StreamStateEvent);
+            } catch {
+              // Ignore malformed keepalive frames
+            }
+          }
+          sepIdx = buffer.indexOf("\n\n");
+        }
+      }
+    } catch {
+      // Abort or transient disconnect falls back cleanly to polling
+    } finally {
+      if (!stopped) onStatusChange?.(false);
+    }
+  };
+
+  void run();
+  return () => {
+    stopped = true;
+    controller.abort();
+    onStatusChange?.(false);
   };
 }
 

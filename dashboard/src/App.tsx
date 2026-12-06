@@ -16,6 +16,7 @@ import {
   saveControlPlaneBaseUrl,
   saveControlPlaneToken,
   simulateRemediation,
+  subscribeStateEvents,
   triggerDemoScenario,
   triggerMonitorScan,
 } from "./api";
@@ -85,6 +86,7 @@ function createEmptyControlPlaneState(): ControlPlaneState {
         is_healthy: true,
       },
     },
+    telemetryHistory: [],
     incidents: [],
     evalSummary: {
       total_evaluated: 0,
@@ -179,6 +181,7 @@ export function App() {
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [simError, setSimError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [sseConnected, setSseConnected] = useState<boolean>(false);
   const [busyScenario, setBusyScenario] = useState<DemoScenarioId | "reset" | "scan" | null>(
     null
   );
@@ -207,6 +210,10 @@ export function App() {
   const firstProbeRef = useRef(true);
   const wasLiveRef = useRef(false);
   const syncGenRef = useRef(0);
+  const busyScenarioRef = useRef(busyScenario);
+  busyScenarioRef.current = busyScenario;
+  const isHitlPendingRef = useRef(isHitlActionPending);
+  isHitlPendingRef.current = isHitlActionPending;
   const isDesktopApp = Boolean(
     typeof window !== "undefined" && window.sentinelDesktop?.isDesktop
   );
@@ -372,16 +379,40 @@ export function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Auto-poll loop (every 2.5s when live, every 5s probing /health when offline; pause while 401/403 auth is pending)
+  // Live SSE event stream subscription + resilient polling fallback
+  useEffect(() => {
+    if (!isLive || !autoPoll || authRequired) {
+      setSseConnected(false);
+      return;
+    }
+    let lastSeenVersion = 0;
+    return subscribeStateEvents(
+      (eventType, payload) => {
+        if (
+          eventType === "state_update" &&
+          payload.state_version > lastSeenVersion &&
+          busyScenarioRef.current === null &&
+          !isHitlPendingRef.current
+        ) {
+          lastSeenVersion = payload.state_version;
+          void syncLiveState(false);
+        }
+      },
+      setSseConnected,
+      controlPlaneToken
+    );
+  }, [isLive, autoPoll, authRequired, controlPlaneToken, controlPlaneBaseUrl, syncLiveState]);
+
+  // Auto-poll loop (every 2.5s when live without SSE, every 10s heartbeat refresh when SSE active, 5s when offline)
   useEffect(() => {
     if (!autoPoll || authRequired) return;
-    const intervalMs = isLive ? 2500 : 5000;
+    const intervalMs = !isLive ? 5000 : sseConnected ? 10000 : 2500;
     const timer = window.setInterval(() => {
       if (busyScenario !== null || isHitlActionPending) return;
       void syncLiveState(false);
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [autoPoll, authRequired, isLive, busyScenario, isHitlActionPending, syncLiveState]);
+  }, [autoPoll, authRequired, isLive, sseConnected, busyScenario, isHitlActionPending, syncLiveState]);
 
   const handleInstallPwa = async () => {
     if (!installPromptEvent) return;
@@ -797,8 +828,10 @@ export function App() {
 
       <HeaderBar
         isLive={isLive}
+        sseConnected={sseConnected}
         authRequired={authRequired}
         health={state.health}
+        capabilities={state.capabilities}
         monitorStatus={state.monitorStatus}
         telemetryAgeSec={telemetryAgeSec}
         ledgerVerify={state.ledgerVerify}
@@ -927,6 +960,7 @@ export function App() {
 
           <DemoControlBar
             isProdMode={isProdMode}
+            shadowMode={state.shadowMode}
             monitorStatus={state.monitorStatus}
             busyScenario={busyScenario}
             statusBanner={statusBanner}
@@ -953,6 +987,7 @@ export function App() {
           {showTopology && (
             <TopologyHealthPanel
               snapshot={state.telemetry.snapshot}
+              telemetryHistory={state.telemetryHistory}
               activeIncident={selectedIncident}
               selectedServiceId={selectedServiceId}
               onSelectService={setSelectedServiceId}
@@ -1004,6 +1039,7 @@ export function App() {
                 <PoemLedgerPanel
                   entries={state.ledger}
                   verifyResult={state.ledgerVerify}
+                  capabilities={state.capabilities}
                   selectedIncidentId={selectedIncident?.incident_id ?? null}
                   onExportChain={() => void handleExportLedgerChain()}
                 />
@@ -1063,7 +1099,12 @@ export function App() {
         isDesktopApp={isDesktopApp}
       />
 
-      <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+      <GuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        capabilities={state.capabilities}
+        monitorStatus={state.monitorStatus}
+      />
     </div>
   );
 }

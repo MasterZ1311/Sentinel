@@ -136,7 +136,7 @@
 - **On-Slide Copy (`31` words):**
   - **`0.0%` (`0/35`) ASR** — `AI Oops` & `FARMA` blocked (`0.7665 ms` `p99` @ `2,220 req/s`).
   - **`100.0%` (`40/40`)** — Valid CPB & safe recovery (`+52.5 pp` vs `C7`).
-  - **`47 / 47` Tests** — Passing `pytest` + `0` Critical/High SecOps findings.
+  - **`128 / 128` Tests** — Passing `pytest` (including real headless Chromium E2E) + `14 / 14` Dashboard + `3 / 3` Desktop + `0` Critical/High SecOps findings.
 - **Footer (`11 pt`):** Verified via `python experiments/run_all.py` & `pytest tests/` ([docs/EXP_RESULTS.md](file:///e:/Sentinel/docs/EXP_RESULTS.md))
 - **Speaker Cue:**
   ```text
@@ -185,7 +185,7 @@
 ### Slide 10 `[SPRINT #7]` — **Runs Today (`Tier 0`); Scales Without Rewrites**
 - **Layout:** `Hero Hook / Closing CTA` · **Duration:** `0:10` (Sprint) / `0:15` (Expo)
 - **On-Slide Copy (`25` words):**
-  - **Built Now (`Tier 0`):** FastAPI TVK + Sandbox + React Console (`$0–$25/mo`, `124/124` pytest + `12/12` UI + `3/3` desktop tests).
+  - **Built Now (`Tier 0`):** FastAPI TVK + Sandbox + React Console (`$0–$25/mo`, `128/128` pytest + `14/14` UI + `3/3` desktop tests).
   - **Next (`EXP-05`):** `N=10` Shadow pilot $\rightarrow$ **Tier 2/3** Rust/Go + KMS WORM.
   - Visual: `DEMO_WALKTHROUGH.md` QR code.
 - **Speaker Cue:**
@@ -201,7 +201,7 @@
 
 | Appendix ID | Slide Title | Exact Grounded Content to Display on Q&A Trigger | Trigger Question |
 | :---: | :--- | :--- | :--- |
-| **`A1`** | **Full Backend Architecture & 6-File TCB** | Exact 6-file TCB breakdown (`2,093` raw / `1,861` non-blank LOC, `902`-LOC Layer-0 core: `contracts.py`, `taint.py`, `n1_solver.py`, `ledger.py`, `latch.py`, `tvk.py`), `wiring.py` orchestration, SQLite WAL `verdict_bindings`, and out-of-band `sandbox/target_app.py` (`X-Sandbox-Token`). | *"Walk me through your backend & airlock isolation."* |
+| **`A1`** | **Full Backend Architecture & 6-File TCB** | Exact 6-file TCB breakdown (`2,093` raw / `1,861` non-blank LOC, `902`-LOC Layer-0 core: `contracts.py`, `taint.py`, `n1_solver.py`, `ledger.py`, `latch.py`, `tvk.py`), modular orchestration (`orchestrator.py`, `api_routes.py`, `runtime_caps.py`, `wiring.py`), SQLite WAL `verdict_bindings`, and out-of-band `sandbox/target_app.py` (`X-Sandbox-Token`). | *"Walk me through your backend & airlock isolation."* |
 | **`A2`** | **Capacity & Scale Path (`Tier 0 -> Tier 3`)** | Tier 0 (`<20 QPS`, `$0–$25/mo`) vs. Tier 1 (`Redis + Postgres`, `$50–$800/mo`) vs. Tier 2/3 (`Rust/Go TVK + Kafka + KMS WORM`, `$2K–$25K+/mo`), `ADR-001` migration triggers, and [Stripe `Idempotency-Key`](https://stripe.com/blog/idempotency). | *"What happens if 100 clusters hit an outage storm?"* |
 | **`A3`** | **Benchmark Scorecard & Timeout Fallback** | Full `EXP-01..04` scorecard (`N-1 p99 = 0.0205 ms`, `TVK p99 = 0.3197 ms @ 3,532.9 req/s`, `100%` CPB vs `47.5% C7` / `42.5% Raw`), plus Scenario 5 `ReadTimeout` deterministic fallback. | *"How did you verify latency, accuracy, and LLM outages?"* |
 | **`A4`** | **Unit Economics & Storm COGS Sensitivity** | `EXP-02` table across `GPT-4o-mini` (`$0.00913`), `Gemini 2.5 Flash` (`$0.01485`), `Dossier Blended` (`$0.05636` / `$0.09040` ceiling), `Claude 3.5 Sonnet` (`$0.08204`), plus `94.29%` (`545/578`) Erlang latch reduction. | *"Won't LLM retries explode your COGS in a major incident?"* |

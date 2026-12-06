@@ -20,6 +20,7 @@ import type { DemoScenarioId, MonitorStatus } from "../types";
 
 interface DemoControlBarProps {
   isProdMode: boolean;
+  shadowMode?: boolean;
   monitorStatus?: MonitorStatus;
   busyScenario: DemoScenarioId | "reset" | "scan" | null;
   statusBanner: { tone: "info" | "success" | "warn" | "error"; text: string } | null;
@@ -85,6 +86,7 @@ const SCENARIOS: ScenarioAction[] = [
 
 export function DemoControlBar({
   isProdMode,
+  shadowMode = false,
   monitorStatus,
   busyScenario,
   statusBanner,
@@ -119,10 +121,18 @@ export function DemoControlBar({
             </div>
             <div>
               <h2 className="text-sm font-semibold text-white">
-                Production Protection Active
+                {shadowMode
+                  ? "Production Guardrail (Shadow Audit)"
+                  : monitorStatus?.running
+                  ? "Production Auto-Scan Active"
+                  : "Production Mode (Manual / On-Demand Scans)"}
               </h2>
               <p className="text-xs text-[#94A3B8]">
-                Fault simulations are disabled in production. Automated scans and verified fixes remain active.
+                {shadowMode
+                  ? "Fault simulations are disabled in production. TVK checks & dry-runs verify proposals without mutating infrastructure."
+                  : monitorStatus?.running
+                  ? `Fault simulations are disabled in production. Automated TVK-gated scans run every ${monitorStatus.interval_sec}s (${monitorStatus.scans_completed} completed).`
+                  : "Fault simulations are disabled in production. Background auto-polling is off; trigger TVK-gated scans on demand or via telemetry push ingest."}
               </p>
             </div>
           </div>
@@ -166,12 +176,14 @@ export function DemoControlBar({
               </div>
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-white">
-                  Actions &amp; Fault Simulator
+                  Actions &amp; Isolated Sandbox Simulator
                 </h2>
                 <p className="text-xs text-[#94A3B8]">
-                  Check live health now or test how safety gates handle simulated outages
+                  Run an immediate telemetry scan or inject scenarios into the isolated sandbox
                   {monitorStatus
-                    ? ` (${monitorStatus.scans_completed} scans run, ${monitorStatus.autonomous_triggers} auto-fixes).`
+                    ? ` (${monitorStatus.scans_completed} scans run, ${monitorStatus.autonomous_triggers} auto-fixes; ${
+                        monitorStatus.running ? `auto-scan every ${monitorStatus.interval_sec}s` : "manual scan mode"
+                      }).`
                     : "."}
                 </p>
               </div>

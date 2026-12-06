@@ -42,5 +42,5 @@
 > - `sentinel_pcc/telemetry/` (Layer 1 collector & EWMA/Z-score detector)
 > - `sentinel_pcc/investigator/` (Layer 2 scrubber, slicer, BYO-LLM agent, postmortem)
 > - `sentinel_pcc/remediation/` (Layer 3 YAML EOP loader, actuator, 30s hold verifier, EU DORA hook)
-> - `sentinel_pcc/wiring.py` & `ui_routes.py` (Orchestrator + SPA mount)
-> - `sandbox/`, `dashboard/`, `desktop/`, `launchers/`, `experiments/`, `deploy/`, `eops/`, and `docs/` (`124/124` pytest + `12/12` UI + `3/3` desktop tests green).
+> - `sentinel_pcc/{orchestrator,api_routes,runtime_caps,api_schemas,wiring,ui_routes}.py` (Modular Orchestrator, SSE Events, Runtime Capabilities & SPA mount)
+> - `sandbox/`, `dashboard/`, `desktop/`, `launchers/`, `experiments/`, `deploy/`, `eops/`, and `docs/` (`128/128` pytest + `14/14` UI + `3/3` desktop tests green).

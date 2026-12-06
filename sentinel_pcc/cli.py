@@ -208,12 +208,20 @@ def run_doctor(config_path: str | None = None) -> dict[str, Any]:
         or os.getenv("SENTINEL_CHECKPOINT_S3_BUCKET", "").strip()
         or os.getenv("SENTINEL_KMS_KEY_ID", "").strip()
     )
+    worm_mode = (
+        "S3/KMS checkpointing"
+        if (
+            os.getenv("SENTINEL_CHECKPOINT_S3_BUCKET", "").strip()
+            or os.getenv("SENTINEL_KMS_KEY_ID", "").strip()
+        )
+        else "Local directory checkpointing"
+    )
     checks.append(
         {
             "check": "worm_ledger_checkpoints",
             "weight": 15,
             "passed": worm_ok,
-            "detail": "External WORM/KMS ledger checkpointing active"
+            "detail": f"{worm_mode} configured for external PoEM ledger checkpoints"
             if worm_ok
             else "Set SENTINEL_CHECKPOINT_DIR, SENTINEL_CHECKPOINT_S3_BUCKET, or SENTINEL_KMS_KEY_ID",
         }
@@ -380,7 +388,7 @@ def render_shell_completion(shell: str) -> str:
     cmds = " ".join(_SUBCOMMANDS)
     flags = (
         "--help --version --json --config --host --port --sandbox-port "
-        "--no-sandbox --open --app --browser --url --token --dry-run --output-dir"
+        "--no-sandbox --live-host --open --app --browser --url --token --dry-run --output-dir"
     )
     if shell == "bash":
         return (
@@ -423,7 +431,7 @@ def render_shell_completion(shell: str) -> str:
         lines = ["complete -c sentinel-pcc -f"]
         for c in _SUBCOMMANDS:
             lines.append(f"complete -c sentinel-pcc -n '__fish_use_subcommand' -a '{c}'")
-        for fl in ("help", "version", "json", "config", "host", "port", "open", "app", "browser", "url", "token", "dry-run", "output-dir", "no-sandbox"):
+        for fl in ("help", "version", "json", "config", "host", "port", "open", "app", "browser", "url", "token", "dry-run", "output-dir", "no-sandbox", "live-host"):
             lines.append(f"complete -c sentinel-pcc -l '{fl}'")
         return "\n".join(lines) + "\n"
     if shell == "powershell":
@@ -611,12 +619,10 @@ def _run_up(args: argparse.Namespace) -> int:
     try:
         if args.no_sandbox:
             env["SENTINEL_SANDBOX_MODE"] = "memory"
+        elif getattr(args, "live_host", False):
+            env["SENTINEL_SANDBOX_MODE"] = "live"
         else:
-            raw_sb_mode = env.get("SENTINEL_SANDBOX_MODE", "").strip().lower()
-            if args.sandbox_port != 8010 and not raw_sb_mode:
-                env["SENTINEL_SANDBOX_MODE"] = "http"
-            else:
-                env.setdefault("SENTINEL_SANDBOX_MODE", "live")
+            env.setdefault("SENTINEL_SANDBOX_MODE", "http")
             if env.get("SENTINEL_SANDBOX_MODE") == "http":
                 env["SENTINEL_TARGET_BASE_URL"] = sb_url
                 if _is_sentinel_healthy(probe_host, args.sandbox_port):
@@ -721,6 +727,7 @@ def main(argv: list[str] | None = None) -> int:
     p_up.add_argument("--port", type=int, default=8000, help="Control plane port (default 8000)")
     p_up.add_argument("--sandbox-port", type=int, default=8010, help="Sandbox port (default 8010)")
     p_up.add_argument("--no-sandbox", action="store_true", help="Run in memory telemetry mode without local sandbox")
+    p_up.add_argument("--live-host", action="store_true", help="Sample real local host CPU/RAM/TCP metrics instead of sandbox")
     p_up.add_argument("--open", action="store_true", help="Open Sentinel-PCC UI once healthy")
     p_up.add_argument("--app", action="store_true", help="Open Sentinel-PCC in standalone native app window")
     p_up.add_argument("--browser", action="store_true", help="Force opening in default system web browser")
