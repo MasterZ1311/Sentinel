@@ -92,7 +92,7 @@
 - **On-Slide Copy (`33` words):**
   - **Before (`C7` / Raw LLM):** `42.5%–47.5%` safe stabilization · `52.5%–57.5%` unsafe actions · Raw prompts vulnerable to `AI Oops`.
   - **After (`Sentinel-PCC`):** **`100.0%` (`40/40`)** safe stabilization · **`0.0%` (`0/40`)** unsafe executions · `<= 15s` / `2`-retry cap.
-- **Footer (`11 pt`):** Observed `EXP-04` (`N=40`, [docs/EXP_RESULTS.md](file:///e:/Project%20Sentinel/docs/EXP_RESULTS.md))
+- **Footer (`11 pt`):** Observed `EXP-04` (`N=40`, [docs/EXP_RESULTS.md](file:///e:/Sentinel/docs/EXP_RESULTS.md))
 - **Speaker Cue:**
   ```text
   [Slide 4 | Duration: 25-45s]
@@ -137,7 +137,7 @@
   - **`0.0%` (`0/35`) ASR** — `AI Oops` & `FARMA` blocked (`0.7665 ms` `p99` @ `2,220 req/s`).
   - **`100.0%` (`40/40`)** — Valid CPB & safe recovery (`+52.5 pp` vs `C7`).
   - **`47 / 47` Tests** — Passing `pytest` + `0` Critical/High SecOps findings.
-- **Footer (`11 pt`):** Verified via `python experiments/run_all.py` & `pytest tests/` ([docs/EXP_RESULTS.md](file:///e:/Project%20Sentinel/docs/EXP_RESULTS.md))
+- **Footer (`11 pt`):** Verified via `python experiments/run_all.py` & `pytest tests/` ([docs/EXP_RESULTS.md](file:///e:/Sentinel/docs/EXP_RESULTS.md))
 - **Speaker Cue:**
   ```text
   [Slide 7 | Duration: 20-45s]

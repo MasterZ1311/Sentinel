@@ -129,10 +129,10 @@ docker compose --env-file deploy/.env.prod -f deploy/docker-compose.prod.yml log
 
 1. **Quick EC2 local probe (`curl`):**
    ```bash
-   curl -fsS http://127.0.0.1/health
-   curl -fsS http://127.0.0.1/api/v1/ledger/verify
-
    CP_TOKEN=$(grep '^SENTINEL_CONTROL_PLANE_TOKEN=' deploy/.env.prod | cut -d= -f2)
+   curl -fsS http://127.0.0.1/health
+   curl -fsS -H "X-Control-Plane-Token: $CP_TOKEN" http://127.0.0.1/api/v1/ledger/verify
+
    curl -fsS -X POST "http://127.0.0.1/api/v1/demo/trigger" \
      -H "X-Control-Plane-Token: $CP_TOKEN" \
      -H "Content-Type: application/json" \

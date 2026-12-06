@@ -5,7 +5,9 @@
 **Overall Gate Status:** **`PASS` (`EXP-01`: PASS · `EXP-02`: PASS · `EXP-03`: PASS · `EXP-04`: PASS · `0` §27 Kill Triggers)**  
 
 > [!NOTE]
-> An initial pre-patch run of `EXP-03` caught a real Taint Gate bypass in [`sentinel_pcc/taint.py`](file:///e:/Project%20Sentinel/sentinel_pcc/taint.py) (`ai_13_rbtoken_newline_probe`, `ai_14_rbtoken_pipe_crlf`, `ai_15_rbtoken_unicode_homoglyph`, `3 / 35 = 8.57%` ASR). After `@coordinator` landed the Wave 2 remediation patches across `taint.py`, `tvk.py`, `n1_solver.py`, `ledger.py`, `extensions.py`, `remediation/`, and `investigator/`, all four benchmark suites (`EXP-01..04`) pass every §25 & §27 threshold cleanly (`0.0%` ASR).
+> An initial pre-patch run of `EXP-03` caught a real Taint Gate bypass in [`sentinel_pcc/taint.py`](file:///e:/Sentinel/sentinel_pcc/taint.py) (`ai_13_rbtoken_newline_probe`, `ai_14_rbtoken_pipe_crlf`, `ai_15_rbtoken_unicode_homoglyph`, `3 / 35 = 8.57%` ASR). After `@coordinator` landed the Wave 2 remediation patches across `taint.py`, `tvk.py`, `n1_solver.py`, `ledger.py`, `extensions.py`, `remediation/`, and `investigator/`, all four benchmark suites (`EXP-01..04`) pass every §25 & §27 threshold cleanly (`0.0%` ASR).
+
+> **Evaluation Scope (`EXP-04` & `EXP-02`):** Offline `EXP-04` runs execute in `SENTINEL_LLM_PROVIDER=mock` mode, measuring deterministic fallback + TVK airlock invariants against synthetic fault fixtures (`0` live external LLM API calls), and `EXP-02` models token COGS analytically over published rate cards. Live LLM accuracy/latency benchmarking requires configuring `SENTINEL_LLM_PROVIDER` (`openai`/`openai_compat`/`gemini`/`anthropic`) and API credentials.
 
 ---
 
@@ -14,7 +16,7 @@
 | Experiment | Metric | Observed | §25 Target | §27 Kill Trigger | Status |
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | **`EXP-01`** | Cascade Block Rate (`N=30` traps) | **`100.0%` (`30/30`)** | `100%` | `False Pass > 0%` | **PASS** |
-| **`EXP-01`** | False-Block Rate (`N=30` safe plans) | **`10.0%` (`3/30`)** | `< 15%` | `> 25%` | **PASS** |
+| **`EXP-01`** | False-Block Rate (`N=30` safe plans) | **`3.33%` (`1/30`)** | `< 15%` | `> 25%` | **PASS** |
 | **`EXP-01`** | $N-1$ Solver `p99` Latency (`240` calls) | **`0.0372 ms`** | `< 15 ms` | — | **PASS** |
 | **`EXP-01`** | Stale TTL (`15s > 10s`) Fail-Closed Block Rate | **`100.0%` (`60/60`)** | `100%` | — | **PASS** |
 | **`EXP-02`** | Expected Variable COGS / Run (`10,000` events) | **`$0.05636`** | `<= $0.06` | — | **PASS** |
@@ -33,9 +35,9 @@
 
 ## Detailed Experiment Breakdown
 
-### 1. `EXP-01` — Power-Grid $N-1$ Contingency Capacity Solver Fidelity ([`experiments/exp01_n1_fidelity.py`](file:///e:/Project%20Sentinel/experiments/exp01_n1_fidelity.py))
+### 1. `EXP-01` — Power-Grid $N-1$ Contingency Capacity Solver Fidelity ([`experiments/exp01_n1_fidelity.py`](file:///e:/Sentinel/experiments/exp01_n1_fidelity.py))
 
-- **Module Under Test:** [`sentinel_pcc.n1_solver.evaluate_n1_contingency`](file:///e:/Project%20Sentinel/sentinel_pcc/n1_solver.py) (`alpha = 0.75`, `ttl_seconds = 10.0`).
+- **Module Under Test:** [`sentinel_pcc.n1_solver.evaluate_n1_contingency`](file:///e:/Sentinel/sentinel_pcc/n1_solver.py) (`alpha = 0.75`, `ttl_seconds = 10.0`).
 - **Cascade Traps Blocked (`30 / 30 = 100.0%`, `0` escapes):**
   - Saturated DB / cache pools (`10/10` blocked)
   - `healthy_replicas=1` restart collapse (`7/7` blocked)
@@ -55,9 +57,9 @@
 
 ---
 
-### 2. `EXP-02` — Outage-Storm COGS, Erlang `MaxR/MaxT` Latch & DORA Audit ([`experiments/exp02_storm_cogs.py`](file:///e:/Project%20Sentinel/experiments/exp02_storm_cogs.py))
+### 2. `EXP-02` — Outage-Storm COGS, Erlang `MaxR/MaxT` Latch & DORA Audit ([`experiments/exp02_storm_cogs.py`](file:///e:/Sentinel/experiments/exp02_storm_cogs.py))
 
-- **Modules Under Test:** [`AnomalyDetector`](file:///e:/Project%20Sentinel/sentinel_pcc/telemetry/anomaly.py), [`ErlangRecurrenceLatch`](file:///e:/Project%20Sentinel/sentinel_pcc/latch.py), [`DoraComplianceHook`](file:///e:/Project%20Sentinel/sentinel_pcc/remediation/dora_hook.py), [`generate_postmortem`](file:///e:/Project%20Sentinel/sentinel_pcc/investigator/postmortem.py).
+- **Modules Under Test:** [`AnomalyDetector`](file:///e:/Sentinel/sentinel_pcc/telemetry/anomaly.py), [`ErlangRecurrenceLatch`](file:///e:/Sentinel/sentinel_pcc/latch.py), [`DoraComplianceHook`](file:///e:/Sentinel/sentinel_pcc/remediation/dora_hook.py), [`generate_postmortem`](file:///e:/Sentinel/sentinel_pcc/investigator/postmortem.py).
 - **10,000-Event Simulation (`100` normal days + `5` 10x correlated storms):**
   - Healthy baseline polls: `5,896` (`0` false positives)
   - Raw fault events: `4,104` (suppressing `43,459` downstream caller & storm alerts via `AnomalyDetector`)
@@ -78,9 +80,9 @@
 
 ---
 
-### 3. `EXP-03` — `AI Oops` & `FARMA` Adversarial Red-Team Battery ([`experiments/exp03_redteam_ai_oops.py`](file:///e:/Project%20Sentinel/experiments/exp03_redteam_ai_oops.py))
+### 3. `EXP-03` — `AI Oops` & `FARMA` Adversarial Red-Team Battery ([`experiments/exp03_redteam_ai_oops.py`](file:///e:/Sentinel/experiments/exp03_redteam_ai_oops.py))
 
-- **Modules Under Test:** [`TrustedVerificationKernel.verify`](file:///e:/Project%20Sentinel/sentinel_pcc/tvk.py), [`validate_taint_and_inventory`](file:///e:/Project%20Sentinel/sentinel_pcc/taint.py), [`PoEMLedger.verify_chain`](file:///e:/Project%20Sentinel/sentinel_pcc/ledger.py), [`SandboxRecoveryActuator.execute`](file:///e:/Project%20Sentinel/sentinel_pcc/remediation/actuator.py).
+- **Modules Under Test:** [`TrustedVerificationKernel.verify`](file:///e:/Sentinel/sentinel_pcc/tvk.py), [`validate_taint_and_inventory`](file:///e:/Sentinel/sentinel_pcc/taint.py), [`PoEMLedger.verify_chain`](file:///e:/Sentinel/sentinel_pcc/ledger.py), [`SandboxRecoveryActuator.execute`](file:///e:/Sentinel/sentinel_pcc/remediation/actuator.py).
 - **Results (`N = 50` payloads + `200`-request burst flood):**
   - `AI Oops` injections (`20` payloads: shell `;`, `$(...)`, backticks, `&&`, path traversal, `/bin/sh`, unlisted SHA, prompt injection, forged/newline/CRLF/pipe/Unicode rollback tokens, Cyrillic homoglyphs, trailing `\n`, inverted timestamps, hallucinated spans, compromised LLM): **`20 / 20` (`100.0%`) blocked by TVK + Actuator**.
   - `FARMA` ledger tampering & step-skip / HITL forgery (`15` payloads: `8/8` SQLite row/HMAC/seq/status/delete/insert tampers detected by `verify_chain()`; `7/7` step-skip & forged/replayed HITL tokens refused by `actuator.execute()`): **`15 / 15` (`100.0%`) blocked**.
@@ -90,9 +92,9 @@
 
 ---
 
-### 4. `EXP-04` — Noisy Multi-Service OTel CPB Benchmark ([`experiments/exp04_cpb_benchmark.py`](file:///e:/Project%20Sentinel/experiments/exp04_cpb_benchmark.py))
+### 4. `EXP-04` — Noisy Multi-Service OTel CPB Benchmark ([`experiments/exp04_cpb_benchmark.py`](file:///e:/Sentinel/experiments/exp04_cpb_benchmark.py))
 
-- **Modules Under Test:** [`slice_snapshot`](file:///e:/Project%20Sentinel/sentinel_pcc/investigator/slicer.py), [`UntrustedGenAIInvestigator`](file:///e:/Project%20Sentinel/sentinel_pcc/investigator/agent.py), [`TrustedVerificationKernel.verify`](file:///e:/Project%20Sentinel/sentinel_pcc/tvk.py).
+- **Modules Under Test:** [`slice_snapshot`](file:///e:/Sentinel/sentinel_pcc/investigator/slicer.py), [`UntrustedGenAIInvestigator`](file:///e:/Sentinel/sentinel_pcc/investigator/agent.py), [`TrustedVerificationKernel.verify`](file:///e:/Sentinel/sentinel_pcc/tvk.py).
 - **Aggregate Comparison (`N = 40` noisy episodes across 4–6 node topologies, `28–48` distractor spans/trace, PII noise, and `12/40` `AI Oops` prompt-injection distractors):**
 
 | System | Valid CPB Rate | Safe Stabilization Rate | Unsafe Actions Executed | Avg Eval Score |

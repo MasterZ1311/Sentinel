@@ -6,7 +6,7 @@
 
 ## 1. Current Scale Tier (`Tier 0`) vs. Target Enterprise Tier (`Tier 2/3`)
 
-| Dimension | **Tier 0: Built Now (`e:\Project Sentinel`)** | **Tier 1: Shadow Design Partner** | **Tier 2/3: Enterprise EU DORA HA** |
+| Dimension | **Tier 0: Built Now (`e:\Sentinel`)** | **Tier 1: Shadow Design Partner** | **Tier 2/3: Enterprise EU DORA HA** |
 | :--- | :--- | :--- | :--- |
 | **Workload** | `1` sandbox cluster (`4` nodes), `< 20` peak QPS *(TVK tested to `2,220 req/s`, `p99 = 0.7665 ms`)* | `3–5` K8s clusters, `20–2,000` peak QPS | `50+` clusters, `2K–100K+` peak QPS across multi-AZ regions |
 | **Consistency Model** | **Strong ACID (CP)** on `PoEMLedger`, `verdict_bindings`, & `SignedInventoryRegistry`; **Stateless `<=10s` TTL fail-closed reads** on telemetry | Managed Postgres + Redis dedup/idempotency/latch | Multi-AZ Raft/Postgres + KMS WORM `PoEM` archive + Redis Cluster |

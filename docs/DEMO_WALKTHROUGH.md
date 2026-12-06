@@ -1,14 +1,14 @@
 # Sentinel-PCC Reproducible Demo Walkthrough (`DEMO_WALKTHROUGH.md`)
 
-> **Hackathon Deliverable:** [PROJECT SENTINEL.pdf](file:///e:/Project%20Sentinel/PROJECT%20SENTINEL.pdf) `§6` (#5 Reproducible Demonstration) & `§4.1` (Self-Healing Operations Challenge)  
-> **Primary Launchers:** [scripts/run_demo.ps1](file:///e:/Project%20Sentinel/scripts/run_demo.ps1) · [scripts/run_demo.sh](file:///e:/Project%20Sentinel/scripts/run_demo.sh) · [sandbox/fault_injector.py](file:///e:/Project%20Sentinel/sandbox/fault_injector.py)
+> **Hackathon Deliverable:** [PROJECT SENTINEL.pdf](file:///e:/Sentinel/PROJECT%20SENTINEL.pdf) `§6` (#5 Reproducible Demonstration) & `§4.1` (Self-Healing Operations Challenge)  
+> **Primary Launchers:** [scripts/run_demo.ps1](file:///e:/Sentinel/scripts/run_demo.ps1) · [scripts/run_demo.sh](file:///e:/Sentinel/scripts/run_demo.sh) · [sandbox/fault_injector.py](file:///e:/Sentinel/sandbox/fault_injector.py)
 
 ---
 
 ## 1. Prerequisites & Environment Hygiene
 
-1. **Runtime Verified on Host:** Python `3.13.7` (requires `>=3.11`), packages from [`pyproject.toml`](file:///e:/Project%20Sentinel/pyproject.toml) (`fastapi`, `uvicorn`, `httpx`, `pydantic`, `prometheus-client`, `pyyaml`, `pytest`).
-2. **Pre-Built Frontend Bundle:** [`dashboard/dist/`](file:///e:/Project%20Sentinel/dashboard/dist/index.html) is built and served directly at `http://127.0.0.1:8000/` via [`sentinel_pcc/ui_routes.py`](file:///e:/Project%20Sentinel/sentinel_pcc/ui_routes.py). *(Optional rebuild: `cd dashboard; npm ci; npm run build`.)*
+1. **Runtime Verified on Host:** Python `3.13.7` (requires `>=3.11`), packages from [`pyproject.toml`](file:///e:/Sentinel/pyproject.toml) (`fastapi`, `uvicorn`, `httpx`, `pydantic`, `prometheus-client`, `pyyaml`, `pytest`).
+2. **Pre-Built Frontend Bundle:** [`dashboard/dist/`](file:///e:/Sentinel/dashboard/dist/index.html) is built and served directly at `http://127.0.0.1:8000/` via [`sentinel_pcc/ui_routes.py`](file:///e:/Sentinel/sentinel_pcc/ui_routes.py). *(Optional rebuild: `cd dashboard; npm ci; npm run build`.)*
 3. **Default Sandbox Auth & Offline Mode (`.env.example`):**
    - `SENTINEL_LLM_PROVIDER=mock` runs deterministic `CausalProofBundle` synthesis with **zero external API keys**.
    - Mutating Control Plane endpoints require `X-Control-Plane-Token` (`dev-control-plane-token` default in `sandbox` mode); Target Sandbox `/admin/*` endpoints require `X-Sandbox-Token` (`dev-sandbox-token` default).
@@ -155,5 +155,5 @@ python -m sandbox.fault_injector --scenario oom_leak --base-url http://127.0.0.1
 
 Use this fallback sequence if conference Wi-Fi, cloud deployments, or external LLM keys fail mid-presentation:
 1. **Zero-Network Control Plane:** Run `scripts/run_demo.ps1 -SmokeTest` locally (`SENTINEL_LLM_PROVIDER=mock`, `:memory:` SQLite, `127.0.0.1` loopback)—completes Scenarios 1–5 live in **`< 7 s`** with zero internet access.
-2. **Browser Offline Preview Simulator:** If the FastAPI backend is stopped while viewing the dashboard bundle (`dashboard/dist/`), [`dashboard/src/App.tsx`](file:///e:/Project%20Sentinel/dashboard/src/App.tsx#L112-L119) and [`dashboard/src/mockData.ts`](file:///e:/Project%20Sentinel/dashboard/src/mockData.ts) automatically activate **Offline Preview mode** so all 6 fault scenarios, 3-Line HITL approval/veto, and PoEM chain views remain interactive on stage.
-3. **Pre-Stage Artifacts:** Keep `python experiments/run_all.py` output and a local screen recording of `scripts/run_demo.ps1` + browser dashboard at `125%` zoom ready in Appendix `A6` ([PITCH_BLUEPRINT.md](file:///e:/Project%20Sentinel/docs/PITCH_BLUEPRINT.md)).
+2. **Browser Offline Preview Simulator:** If the FastAPI backend is stopped while viewing the dashboard bundle (`dashboard/dist/`), [`dashboard/src/App.tsx`](file:///e:/Sentinel/dashboard/src/App.tsx#L112-L119) and [`dashboard/src/mockData.ts`](file:///e:/Sentinel/dashboard/src/mockData.ts) automatically activate **Offline Preview mode** so all 6 fault scenarios, 3-Line HITL approval/veto, and PoEM chain views remain interactive on stage.
+3. **Pre-Stage Artifacts:** Keep `python experiments/run_all.py` output and a local screen recording of `scripts/run_demo.ps1` + browser dashboard at `125%` zoom ready in Appendix `A6` ([PITCH_BLUEPRINT.md](file:///e:/Sentinel/docs/PITCH_BLUEPRINT.md)).

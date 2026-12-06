@@ -1,13 +1,13 @@
 # Sentinel-PCC Technology Stack & Justification Manual (`STACK.md`)
 
 **Project:** TRIVORA 2026: Project Sentinel — **Sentinel-PCC** (*Proof-Carrying Autonomous Operations & $N-1$ Contingency Airlock*)  
-**Governing Specs:** [PROJECT SENTINEL.pdf](file:///e:/Project%20Sentinel/PROJECT%20SENTINEL.pdf) (`§5.1–§5.3`, `§7`) · [INNOVATION_DOSSIER.md](file:///e:/Project%20Sentinel/INNOVATION_DOSSIER.md) (`§11–§14`, `§26`)  
+**Governing Specs:** [PROJECT SENTINEL.pdf](file:///e:/Sentinel/PROJECT%20SENTINEL.pdf) (`§5.1–§5.3`, `§7`) · [INNOVATION_DOSSIER.md](file:///e:/Sentinel/INNOVATION_DOSSIER.md) (`§11–§14`, `§26`)  
 
 ---
 
 ## 1. Local Toolchain Ground Truth *(Verified on Host Workspace)*
 
-Before locking dependencies, the local host runtime environment at `e:\Project Sentinel` was probed directly:
+Before locking dependencies, the local host runtime environment at `e:\Sentinel` was probed directly:
 
 | Tool / Runtime | Verified Status | Version / Path Observed | Stack Decision Impact |
 | :--- | :---: | :--- | :--- |

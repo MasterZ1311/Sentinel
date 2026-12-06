@@ -1,7 +1,7 @@
 # Sentinel-PCC Base Solution Architecture & Stack-On Specification (`BASE_SOLUTION.md`)
 
-**Selected Innovation:** `C5: Sentinel-PCC` from [INNOVATION_DOSSIER.md](file:///e:/Project%20Sentinel/INNOVATION_DOSSIER.md) (`7.920 / 10.00`, `STABLE`, `0` unresolved `RPN' >= 125` hazards)  
-**Challenge Target:** [PROJECT SENTINEL.pdf](file:///e:/Project%20Sentinel/PROJECT%20SENTINEL.pdf)  
+**Selected Innovation:** `C5: Sentinel-PCC` from [INNOVATION_DOSSIER.md](file:///e:/Sentinel/INNOVATION_DOSSIER.md) (`7.920 / 10.00`, `STABLE`, `0` unresolved `RPN' >= 125` hazards)  
+**Challenge Target:** [PROJECT SENTINEL.pdf](file:///e:/Sentinel/PROJECT%20SENTINEL.pdf)  
 
 ---
 

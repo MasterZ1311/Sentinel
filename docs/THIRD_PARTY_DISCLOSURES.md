@@ -1,7 +1,7 @@
 # Third-Party Libraries, Tools, APIs & Disclosures (`THIRD_PARTY_DISCLOSURES.md`)
 
-> **Mandatory Disclosure Target:** [PROJECT SENTINEL.pdf](file:///e:/Project%20Sentinel/PROJECT%20SENTINEL.pdf) `§7` (*"Existing components, libraries, APIs and third-party tools must be disclosed"*)  
-> **Verification Sources:** [pyproject.toml](file:///e:/Project%20Sentinel/pyproject.toml) · [dashboard/package.json](file:///e:/Project%20Sentinel/dashboard/package.json) · [dashboard/package-lock.json](file:///e:/Project%20Sentinel/dashboard/package-lock.json) · [sandbox/docker-compose.yml](file:///e:/Project%20Sentinel/sandbox/docker-compose.yml) · [deploy/docker-compose.prod.yml](file:///e:/Project%20Sentinel/deploy/docker-compose.prod.yml)
+> **Mandatory Disclosure Target:** [PROJECT SENTINEL.pdf](file:///e:/Sentinel/PROJECT%20SENTINEL.pdf) `§7` (*"Existing components, libraries, APIs and third-party tools must be disclosed"*)  
+> **Verification Sources:** [pyproject.toml](file:///e:/Sentinel/pyproject.toml) · [dashboard/package.json](file:///e:/Sentinel/dashboard/package.json) · [dashboard/package-lock.json](file:///e:/Sentinel/dashboard/package-lock.json) · [sandbox/docker-compose.yml](file:///e:/Sentinel/sandbox/docker-compose.yml) · [deploy/docker-compose.prod.yml](file:///e:/Sentinel/deploy/docker-compose.prod.yml)
 
 ---
 
@@ -68,7 +68,7 @@ By default (`SENTINEL_LLM_PROVIDER=mock`), Sentinel-PCC executes **zero external
 | **`anthropic`** | `claude-3-5-sonnet-latest` | `https://api.anthropic.com/v1/messages` | Same scrubber, deadline, and zero-LLM TVK verification |
 
 ### 4.2 AI Development Tools Disclosure (`PROJECT SENTINEL.pdf §7`)
-Per [PROJECT SENTINEL.pdf §7](file:///e:/Project%20Sentinel/PROJECT%20SENTINEL.pdf) (*"Use of AI development tools is permitted, subject to applicable event guidelines"*), AI coding and research assistants were used during ideation, scaffolding, multi-wave verification, and documentation synthesis. All code logic, cryptographic chains, security controls, tests (`47/47`), and quantitative benchmarks (`EXP-01..04`) were executed and verified directly in this workspace.
+Per [PROJECT SENTINEL.pdf §7](file:///e:/Sentinel/PROJECT%20SENTINEL.pdf) (*"Use of AI development tools is permitted, subject to applicable event guidelines"*), AI coding and research assistants were used during ideation, scaffolding, multi-wave verification, and documentation synthesis. All code logic, cryptographic chains, security controls, tests (`47/47`), and quantitative benchmarks (`EXP-01..04`) were executed and verified directly in this workspace.
 
 ---
 
@@ -76,4 +76,4 @@ Per [PROJECT SENTINEL.pdf §7](file:///e:/Project%20Sentinel/PROJECT%20SENTINEL.
 
 - **Regulatory Frameworks Referenced:** [EU DORA Regulation (EU) 2022/2554](https://eur-lex.europa.eu/legal-content/en/TXT/?uri=CELEX:32022R2554), [Commission Delegated Regulation (EU) 2024/1774 Art. 17](https://eur-lex.europa.eu/legal-content/en/TXT/?uri=CELEX:32024R1774), [Commission Delegated Regulation (EU) 2025/301](https://eur-lex.europa.eu/legal-content/en/TXT/?uri=CELEX:32025R0301), and [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework).
 - **Academic Prior-Art Attribution:** Informed by *OpenRCA 2.0 / PAVE* ([arXiv:2606.27154](https://arxiv.org/abs/2606.27154)), *AIOpsLab* ([github.com/microsoft/AIOpsLab](https://github.com/microsoft/AIOpsLab)), *AI Oops* ([arXiv:2508.06394](https://arxiv.org/abs/2508.06394)), *PoEM / FARMA* ([arXiv:2608.16032](https://arxiv.org/abs/2608.16032)), *PC2* ([arXiv:2610.28484](https://arxiv.org/abs/2610.28484)), *PCAA* ([arXiv:2606.04104](https://arxiv.org/abs/2606.04104)), post-Three Mile Island Symptom EOPs, Power-Grid $N-1$ contingency math, and Erlang/OTP `MaxR/MaxT` supervision.
-- **Compliance & IP Notice:** Compliance mappings (`DORA`, `NIST AI RMF`) and the preliminary patent screen recorded in [`INNOVATION_DOSSIER.md §10`](file:///e:/Project%20Sentinel/INNOVATION_DOSSIER.md#L276-L308) are engineering assessments, not formal legal certification or Freedom-to-Operate (FTO) clearance.
+- **Compliance & IP Notice:** Compliance mappings (`DORA`, `NIST AI RMF`) and the preliminary patent screen recorded in [`INNOVATION_DOSSIER.md §10`](file:///e:/Sentinel/INNOVATION_DOSSIER.md#L276-L308) are engineering assessments, not formal legal certification or Freedom-to-Operate (FTO) clearance.
