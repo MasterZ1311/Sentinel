@@ -78,9 +78,14 @@ _DEFAULT_GLOBAL_LLM_LIMITER = GlobalLLMRateLimiter(
     burst=float(os.getenv("SENTINEL_LLM_GLOBAL_BURST", "15")),
 )
 
-_SUPPORTED_PROVIDERS = frozenset({"mock", "openai", "openai_compat", "gemini", "anthropic"})
+_SUPPORTED_PROVIDERS = frozenset(
+    {"mock", "rule_based", "deterministic", "openai", "openai_compat", "gemini", "anthropic"}
+)
+_DETERMINISTIC_PROVIDERS = frozenset({"mock", "rule_based", "deterministic"})
 _DEFAULT_MODELS: dict[str, str] = {
-    "mock": "mock-investigator-v1",
+    "mock": "deterministic-c7-v1",
+    "rule_based": "deterministic-c7-v1",
+    "deterministic": "deterministic-c7-v1",
     "openai": "gpt-4o-mini",
     "openai_compat": "gpt-4o-mini",
     "gemini": "gemini-2.5-flash",
@@ -390,7 +395,9 @@ def _pick_safe_sha(service_id: str, current_sha: str, known_good_shas: dict[str,
         if preferred and preferred in good_set:
             return preferred
         return sorted(good_set)[0]
-    return "a1b2c3d4" if "bad" in current_sha.lower() else current_sha
+    if service_id in _DEFAULT_GOOD_SHAS and "bad" in current_sha.lower():
+        return _PREFERRED_ROLLBACK_SHA[service_id]
+    return current_sha
 
 
 def _build_deterministic_bundle(
@@ -860,7 +867,7 @@ class UntrustedGenAIInvestigator:
             )
             return bundle
 
-        if self.provider == "mock":
+        if self.provider in _DETERMINISTIC_PROVIDERS:
             bundle = _build_deterministic_bundle(
                 snapshot=snapshot,
                 causal_slice=causal_slice,
@@ -870,7 +877,7 @@ class UntrustedGenAIInvestigator:
                 retry_count=base_retry_count,
             )
             self.last_diagnostics = InvestigationDiagnostics(
-                provider="mock",
+                provider=self.provider,
                 model=bundle.ai_model,
                 scrub_redactions=causal_slice.redaction_count,
                 attempts=1,
@@ -1022,7 +1029,7 @@ class UntrustedGenAIInvestigator:
             if time.monotonic() >= shared_deadline:
                 break
             retries += 1
-            if self.provider == "mock":
+            if self.provider in _DETERMINISTIC_PROVIDERS:
                 bundle = _build_deterministic_bundle(
                     snapshot=snapshot,
                     causal_slice=causal_slice,

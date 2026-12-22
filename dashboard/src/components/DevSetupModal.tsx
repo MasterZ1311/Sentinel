@@ -220,7 +220,7 @@ export function DevSetupModal({
             <>
               <CopySnippet
                 title="One-Command Developer CLI Workflow"
-                code={`pip install -e .\nsentinel-pcc up --open          # Boot Control Plane + Sandbox & open standalone UI\nsentinel-pcc status              # Live health, ledger HMAC verification & monitor status\nsentinel-pcc doctor -c sentinel.yaml\nsentinel-pcc simulate --target orders-db --action restart_service --replicas 1 --healthy-replicas 1\nsentinel-pcc completion powershell > sentinel-pcc.ps1   # bash | zsh | fish | powershell`}
+                code={`pip install -e .\nsentinel-pcc up --open          # Boot Control Plane + Sandbox & open standalone UI\nsentinel-pcc status              # Live health, ledger HMAC verification & monitor status\nsentinel-pcc doctor -c sentinel.yaml\nsentinel-pcc simulate --target <your-db-service> --action restart_service --replicas 1 --healthy-replicas 1\nsentinel-pcc completion powershell > sentinel-pcc.ps1   # bash | zsh | fish | powershell`}
               />
               <CopySnippet
                 title="5-Line Python Airlock SDK"

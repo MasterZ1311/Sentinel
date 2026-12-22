@@ -668,7 +668,7 @@ def test_zero_actuator_airlock_in_investigator_package() -> None:
         "n1_solver",
     }
     py_files = list(pkg_dir.glob("*.py"))
-    assert len(py_files) == 5
+    assert len(py_files) == 8
 
     for py_file in py_files:
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))

@@ -17,7 +17,12 @@ interface TopologyHealthPanelProps {
   onSimulateService?: (serviceId: string) => void;
 }
 
-const NODE_ORDER = ["api-gateway", "orders-service", "orders-db", "session-cache"];
+const TIER_ORDER: Record<ServiceNode["node_type"], number> = {
+  gateway: 0,
+  service: 1,
+  cache: 2,
+  database: 3,
+};
 
 const TONE_STYLES: Record<
   HealthTone,
@@ -80,11 +85,9 @@ export function TopologyHealthPanel({
   }
 
   const sortedNodes = uniqueNodes.sort((a, b) => {
-    const ia = NODE_ORDER.indexOf(a.service_id);
-    const ib = NODE_ORDER.indexOf(b.service_id);
-    if (ia !== -1 && ib !== -1) return ia - ib;
-    if (ia !== -1) return -1;
-    if (ib !== -1) return 1;
+    const ta = TIER_ORDER[a.node_type] ?? 1;
+    const tb = TIER_ORDER[b.node_type] ?? 1;
+    if (ta !== tb) return ta - tb;
     return a.service_id.localeCompare(b.service_id);
   });
 
@@ -126,6 +129,20 @@ export function TopologyHealthPanel({
       </div>
 
       {/* Directed Dependency Topology Graph */}
+      {sortedNodes.length === 0 ? (
+        <div className="inset-surface flex flex-col items-center justify-center gap-2 p-8 text-center">
+          <Layers className="h-6 w-6 text-[#64748B]" aria-hidden="true" />
+          <div className="text-xs font-semibold text-slate-200">
+            No live services in topology yet
+          </div>
+          <p className="max-w-md text-xs text-[#94A3B8]">
+            Connect to a running Sentinel-PCC control plane and push telemetry to{" "}
+            <code className="font-mono text-[#7AB8F5]">/api/v1/telemetry/ingest/auto</code> or configure services in{" "}
+            <code className="font-mono text-[#7AB8F5]">sentinel.yaml</code>.
+          </p>
+        </div>
+      ) : (
+        <>
       <div className="inset-surface mb-4 overflow-x-auto overscroll-contain p-3">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
           <span className="font-medium text-slate-300">
@@ -509,6 +526,8 @@ export function TopologyHealthPanel({
           );
         })}
       </div>
+        </>
+      )}
     </section>
   );
 }

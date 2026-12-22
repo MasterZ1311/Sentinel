@@ -497,9 +497,15 @@ class SentinelAirlock:
             or os.getenv("SENTINEL_LEDGER_PATH", "").strip()
             or self.config.ledger_path
         )
+        has_explicit_config = bool(
+            self.base_dir is not None
+            or self.config.services
+            or self.config.telemetry.mode == "push"
+        )
         ks = build_kernel_state(
             hmac_secret=self._hmac_secret,
             ledger_path=resolved_ledger,
+            seed_demo_inventory=not has_explicit_config,
         )
         ks.tvk.alpha = float(self.config.guardrails.alpha)
         ks.tvk.ttl_seconds = float(self.config.guardrails.ttl_seconds)

@@ -345,3 +345,38 @@ export async function resetResilienceBreakers(
     5000
   );
 }
+
+export interface TelemetryIngestAutoResponse {
+  status: string;
+  detected_format: string;
+  snapshot_id: string;
+  node_count: number;
+  span_count: number;
+  alert_count: number;
+  auto_heal_result?: Record<string, unknown> | null;
+}
+
+export async function ingestTelemetryAuto(
+  payload: unknown,
+  controlPlaneToken?: string,
+  options: {
+    sourceFormat?: "auto" | "sentinel" | "alertmanager" | "otlp" | "simple";
+    autoHeal?: boolean;
+    fastHold?: boolean;
+  } = {}
+): Promise<TelemetryIngestAutoResponse> {
+  return fetchJson<TelemetryIngestAutoResponse>(
+    resolveApiUrl("/api/v1/telemetry/ingest/auto"),
+    {
+      method: "POST",
+      headers: buildAuthHeaders(controlPlaneToken),
+      body: JSON.stringify({
+        payload,
+        source_format: options.sourceFormat ?? "auto",
+        auto_heal: Boolean(options.autoHeal),
+        fast_hold: options.fastHold ?? true,
+      }),
+    },
+    15000
+  );
+}

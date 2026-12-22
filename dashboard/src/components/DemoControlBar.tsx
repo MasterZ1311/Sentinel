@@ -19,7 +19,9 @@ import { useState, type ReactNode } from "react";
 import type { DemoScenarioId, MonitorStatus } from "../types";
 
 interface DemoControlBarProps {
+  isLive: boolean;
   isProdMode: boolean;
+  isPushMode?: boolean;
   monitorStatus?: MonitorStatus;
   busyScenario: DemoScenarioId | "reset" | "scan" | null;
   statusBanner: { tone: "info" | "success" | "warn" | "error"; text: string } | null;
@@ -84,7 +86,9 @@ const SCENARIOS: ScenarioAction[] = [
 ];
 
 export function DemoControlBar({
+  isLive,
   isProdMode,
+  isPushMode = false,
   monitorStatus,
   busyScenario,
   statusBanner,
@@ -95,6 +99,7 @@ export function DemoControlBar({
   onOpenTokenSettings,
 }: DemoControlBarProps) {
   const isBusy = busyScenario !== null;
+  const actionsDisabled = !isLive || isBusy;
   const [scenariosOpen, setScenariosOpen] = useState(false);
 
   const needsAuthCta =
@@ -104,12 +109,14 @@ export function DemoControlBar({
       statusBanner.text.includes("Authentication") ||
       statusBanner.text.includes("X-Control-Plane-Token"));
 
+  const hideSandboxSimulations = !isLive || isProdMode || isPushMode;
+
   return (
     <section
-      aria-label="Service Scan and Test Scenarios"
+      aria-label="Service Scan and Live Operations"
       className="panel-surface p-4"
     >
-      {isProdMode ? (
+      {hideSandboxSimulations ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#2ECC71]/35 bg-[#2ECC71]/10 text-[#2ECC71]">
@@ -117,17 +124,27 @@ export function DemoControlBar({
             </div>
             <div>
               <h2 className="text-sm font-semibold text-white">
-                Production Protection Active
+                {!isLive
+                  ? "Control Plane Disconnected"
+                  : isProdMode
+                  ? "Production Protection Active"
+                  : "Plug & Play Live Control Plane"}
               </h2>
               <p className="text-xs text-[#94A3B8]">
-                Fault simulations are disabled in production. Automated scans and verified fixes remain active.
+                {!isLive
+                  ? "Connect to your local or remote Sentinel-PCC backend to scan live services and verify remediations."
+                  : isProdMode
+                  ? "Fault simulations are disabled in production. Automated scans and verified fixes remain active."
+                  : monitorStatus
+                  ? `Ingesting real service telemetry via push/OTLP (${monitorStatus.scans_completed} scans run, ${monitorStatus.autonomous_triggers} incidents).`
+                  : "Listening for real telemetry via /api/v1/telemetry/ingest/auto."}
               </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={isBusy}
+              disabled={actionsDisabled}
               onClick={onScan}
               title="Run an immediate health scan across services"
               className="btn-press inline-flex min-h-[44px] sm:min-h-[34px] items-center gap-1.5 rounded-md bg-[#FF9900] px-3.5 text-xs font-semibold text-[#0F141A] hover:bg-[#EC7211] disabled:opacity-55"
@@ -142,16 +159,17 @@ export function DemoControlBar({
             {onOpenSimulator && (
               <button
                 type="button"
+                disabled={!isLive}
                 onClick={onOpenSimulator}
                 title="Test any proposed remediation non-mutating against N-1 capacity and Taint gates"
-                className="btn-press inline-flex min-h-[44px] sm:min-h-[34px] items-center gap-1.5 rounded-md border border-[#539FE5]/45 bg-[#0F1B2A] px-3 text-xs font-medium text-[#7AB8F5] hover:bg-[#539FE5]/15"
+                className="btn-press inline-flex min-h-[44px] sm:min-h-[34px] items-center gap-1.5 rounded-md border border-[#539FE5]/45 bg-[#0F1B2A] px-3 text-xs font-medium text-[#7AB8F5] hover:bg-[#539FE5]/15 disabled:opacity-55"
               >
                 <FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>What-If Simulator</span>
               </button>
             )}
             <span className="rounded border border-[#2ECC71]/35 bg-[#2ECC71]/10 px-2.5 py-1 font-mono text-[11px] font-medium text-[#6EE7B7]">
-              PROD GUARD ON
+              {!isLive ? "OFFLINE" : isProdMode ? "PROD GUARD ON" : "PUSH INGEST MODE"}
             </span>
           </div>
         </div>

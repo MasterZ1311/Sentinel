@@ -1890,6 +1890,13 @@ def wire_control_plane(
 
     default_sb_mode = resolved_config.telemetry.mode if resolved_config is not None else "memory"
     sandbox_mode = os.getenv("SENTINEL_SANDBOX_MODE", default_sb_mode).strip() or default_sb_mode
+    inventory_shas: dict[str, set[str]] = {}
+    baseline_shas: dict[str, str] = {}
+    for entry in ks.inventory.list_entries():
+        if entry.asset_type != "eop" and entry.allowed_git_shas:
+            inventory_shas[entry.asset_id] = set(entry.allowed_git_shas)
+            baseline_shas[entry.asset_id] = entry.allowed_git_shas[0]
+
     if telemetry_source is not None:
         resolved_telemetry = telemetry_source
     elif sandbox_mode == "push":
@@ -1900,7 +1907,9 @@ def wire_control_plane(
             mode="http" if sandbox_mode == "http" else "memory",
             base_url=target_base_url,
         )
-    resolved_investigator = investigator or UntrustedGenAIInvestigator()
+    resolved_investigator = investigator or UntrustedGenAIInvestigator(
+        known_good_shas=inventory_shas if (inventory_shas or resolved_config is not None) else None
+    )
     dev_secret = "dev-local-change-in-prod-32bytes"
     raw_secret = hmac_secret if hmac_secret is not None else os.getenv("SENTINEL_HMAC_SECRET", dev_secret)
     root_secret = validate_secret("SENTINEL_HMAC_SECRET", raw_secret, default_value=dev_secret)
@@ -1985,10 +1994,15 @@ def wire_control_plane(
         "SENTINEL_SHADOW_MODE",
         bool(resolved_config.guardrails.shadow_mode) if resolved_config is not None else False,
     )
+    detector_shas = (
+        baseline_shas
+        if (baseline_shas or resolved_config is not None)
+        else None
+    )
     orchestrator = ControlPlaneOrchestrator(
         kernel=ks,
         telemetry=resolved_telemetry,
-        detector=AnomalyDetector(),
+        detector=AnomalyDetector(baseline_shas=detector_shas),
         investigator=resolved_investigator,
         actuator=resolved_actuator,
         dora_hook=resolved_dora,

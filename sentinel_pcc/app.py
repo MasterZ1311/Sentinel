@@ -355,6 +355,8 @@ class RegisterInventoryRequest(BaseModel):
 def build_kernel_state(
     hmac_secret: str | None = None,
     ledger_path: str | None = None,
+    *,
+    seed_demo_inventory: bool | None = None,
 ) -> KernelState:
     """Initialize wired Layer 0 Base Solution dependencies."""
     raw_secret = hmac_secret if hmac_secret is not None else os.getenv("SENTINEL_HMAC_SECRET", _DEV_HMAC_DEFAULT)
@@ -367,7 +369,7 @@ def build_kernel_state(
     win_sec = int(os.getenv("SENTINEL_LATCH_WINDOW_SEC", "300"))
 
     inventory = SignedInventoryRegistry(secret, db_path=db_path)
-    registry = build_default_registry(inventory)
+    registry = build_default_registry(inventory, seed_demo_inventory=seed_demo_inventory)
     ledger = PoEMLedger(db_path=db_path, hmac_secret=secret)
     latch = ErlangRecurrenceLatch(max_r=max_r, window_sec=win_sec, db_path=db_path)
     tvk = TrustedVerificationKernel(
@@ -497,12 +499,21 @@ def create_app(state: KernelState | None = None, *, wire: bool = True) -> FastAP
         if ks.inventory.get_verified(req.asset_id) is not None:
             raise HTTPException(status_code=409, detail="asset already registered; overwrite forbidden")
         try:
-            return ks.inventory.register(
+            entry = ks.inventory.register(
                 asset_id=req.asset_id,
                 asset_type=req.asset_type,
                 allowed_git_shas=req.allowed_git_shas,
                 environment=req.environment,
             )
+            orch = getattr(app.state, "orchestrator", None)
+            if orch is not None and entry.asset_type != "eop" and entry.allowed_git_shas:
+                inv_agent = getattr(orch, "investigator", None)
+                if inv_agent is not None and hasattr(inv_agent, "known_good_shas"):
+                    inv_agent.known_good_shas[entry.asset_id] = set(entry.allowed_git_shas)
+                det = getattr(orch, "detector", None)
+                if det is not None and hasattr(det, "set_baseline_sha"):
+                    det.set_baseline_sha(entry.asset_id, entry.allowed_git_shas[0])
+            return entry
         except (TaintValidationError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

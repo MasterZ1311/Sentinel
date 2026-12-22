@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from sentinel_pcc.contracts import (
     AIInvestigator,
     ActionType,
@@ -71,9 +73,19 @@ class ExtensionRegistry:
         }
 
 
-def build_default_registry(inventory: SignedInventoryRegistry) -> ExtensionRegistry:
-    """Seed 4 starter Symptom EOPs & demo sandbox inventory for immediate verification."""
+def build_default_registry(
+    inventory: SignedInventoryRegistry,
+    *,
+    seed_demo_inventory: bool | None = None,
+) -> ExtensionRegistry:
+    """Seed starter Symptom EOPs, and sandbox demo inventory only in explicit sandbox mode."""
     reg = ExtensionRegistry()
+
+    should_seed_demo = (
+        seed_demo_inventory
+        if seed_demo_inventory is not None
+        else (not os.getenv("SENTINEL_CONFIG_PATH", "").strip())
+    )
 
     starter_eops = [
         SymptomEOP(
@@ -117,20 +129,22 @@ def build_default_registry(inventory: SignedInventoryRegistry) -> ExtensionRegis
             rollback_action=ActionType.SCALE_REPLICAS,
         ),
     ]
+    eop_env = "sandbox" if should_seed_demo else os.getenv("SENTINEL_ENV", "staging").lower()
     for eop in starter_eops:
         reg.register_eop(eop)
         if inventory.get_verified(eop.eop_id) is None:
-            inventory.register(eop.eop_id, "eop", [eop.ci_verified_sha], "sandbox")
+            inventory.register(eop.eop_id, "eop", [eop.ci_verified_sha], eop_env)
 
-    # Seed default 3-tier demo service inventory entries only if not already registered.
-    default_assets = [
-        ("api-gateway", "service", ["a1b2c3d4", "b2c3d4e5"]),
-        ("orders-service", "service", ["a1b2c3d4", "b2c3d4e5"]),
-        ("orders-db", "database", ["pg16-stable"]),
-        ("session-cache", "cache", ["redis7-stable"]),
-    ]
-    for asset_id, asset_type, shas in default_assets:
-        if inventory.get_verified(asset_id) is None:
-            inventory.register(asset_id, asset_type, shas, "sandbox")
+    # Seed default 3-tier demo service inventory only when running in unconfigured sandbox mode.
+    if should_seed_demo:
+        default_assets = [
+            ("api-gateway", "service", ["a1b2c3d4", "b2c3d4e5"]),
+            ("orders-service", "service", ["a1b2c3d4", "b2c3d4e5"]),
+            ("orders-db", "database", ["pg16-stable"]),
+            ("session-cache", "cache", ["redis7-stable"]),
+        ]
+        for asset_id, asset_type, shas in default_assets:
+            if inventory.get_verified(asset_id) is None:
+                inventory.register(asset_id, asset_type, shas, "sandbox")
 
     return reg

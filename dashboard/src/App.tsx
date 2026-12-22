@@ -6,6 +6,7 @@ import {
   fetchControlPlaneState,
   fetchDeveloperDiagnostics,
   fetchIncidentEvidencePack,
+  ingestTelemetryAuto,
   loadControlPlaneBaseUrl,
   loadControlPlaneToken,
   rejectHitlIncident,
@@ -29,11 +30,16 @@ import { GuideModal } from "./components/GuideModal";
 import { HeaderBar } from "./components/HeaderBar";
 import { HitlProofCardPanel } from "./components/HitlProofCardPanel";
 import { IncidentCausalPanel } from "./components/IncidentCausalPanel";
+import { OperationsGuidePanel } from "./components/OperationsGuidePanel";
 import { PoemLedgerPanel } from "./components/PoemLedgerPanel";
+import { PlugAndPlayPanel } from "./components/PlugAndPlayPanel";
 import { SloResiliencePanel } from "./components/SloResiliencePanel";
 import { TopologyHealthPanel } from "./components/TopologyHealthPanel";
 import { WhatIfSimulatorModal } from "./components/WhatIfSimulatorModal";
-import { mockControlPlane } from "./mockData";
+import {
+  createEmptyControlPlaneState,
+  createEmptyDiagnosticsState,
+} from "./initialState";
 import { getVerdictMeta, safeFixed, triggerTextDownload } from "./utils";
 import type {
   CausalSpan,
@@ -82,10 +88,10 @@ function sortIncidentsNewestFirst(incidents: IncidentRecord[]): IncidentRecord[]
 
 export function App() {
   const [state, setState] = useState<ControlPlaneState>(() =>
-    mockControlPlane.getSnapshotWithFreshTimestamp()
+    createEmptyControlPlaneState()
   );
   const [diagnostics, setDiagnostics] = useState<DeveloperDiagnosticsState>(() =>
-    mockControlPlane.getDiagnosticsPreview()
+    createEmptyDiagnosticsState()
   );
   const [isLive, setIsLive] = useState<boolean>(false);
   const [autoPoll, setAutoPoll] = useState<boolean>(true);
@@ -107,6 +113,7 @@ export function App() {
   const [simTargetId, setSimTargetId] = useState<string | null>(null);
   const [selectedServiceId, setSelectedServiceId] = useState<string | null>(null);
   const [isSimulating, setIsSimulating] = useState(false);
+  const [isIngesting, setIsIngesting] = useState(false);
   const [isResettingBreakers, setIsResettingBreakers] = useState(false);
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [simError, setSimError] = useState<string | null>(null);
@@ -215,11 +222,14 @@ export function App() {
         } else {
           setIsLive(false);
           wasLiveRef.current = false;
-          setDiagnostics(mockControlPlane.getDiagnosticsPreview());
+          setState(createEmptyControlPlaneState());
+          setDiagnostics(createEmptyDiagnosticsState());
+          setCachedSpansByIncident({});
+          setSelectedIncidentId(null);
           if (firstProbeRef.current) {
             setStatusBanner({
               tone: "warn",
-              text: "Control plane unreachable; running interactive Offline Preview simulator.",
+              text: "Control plane unreachable. Connect or start `sentinel-pcc serve -c sentinel.yaml` below.",
             });
           }
         }
@@ -364,26 +374,9 @@ export function App() {
       return;
     }
 
-    // Offline Preview deterministic simulation
-    const { incident, state: nextState } = mockControlPlane.trigger(scenario, fastHold);
-    nextState.incidents = sortIncidentsNewestFirst(nextState.incidents);
-    setState(nextState);
-    setDiagnostics(mockControlPlane.getDiagnosticsPreview());
-    cacheIncidentSpans(nextState.incidents, nextState.telemetry.snapshot.spans);
-    setSelectedIncidentId(incident.incident_id);
-    const previewVerdictLabel =
-      getVerdictMeta(incident.verdict.status).humanLabel ?? incident.verdict.status;
     setStatusBanner({
-      tone:
-        incident.verdict.status === "approved_auto"
-          ? "success"
-          : incident.verdict.status === "awaiting_hitl"
-          ? "warn"
-          : "error",
-      text: `[Preview] ${previewVerdictLabel}: checked in ${safeFixed(
-        incident.verdict.verified_latency_ms,
-        2
-      )}ms (${incident.execution_status})`,
+      tone: "warn",
+      text: "Connect to a live Sentinel-PCC backend to trigger fault simulations.",
     });
     setBusyScenario(null);
   };
@@ -412,14 +405,9 @@ export function App() {
       return;
     }
 
-    const { state: resetState } = mockControlPlane.reset();
-    setState(resetState);
-    setDiagnostics(mockControlPlane.getDiagnosticsPreview());
-    setSelectedIncidentId(null);
-    setCachedSpansByIncident({});
     setStatusBanner({
-      tone: "success",
-      text: "[Preview] Sandbox reset to healthy baseline.",
+      tone: "warn",
+      text: "Connect to a live Sentinel-PCC backend before resetting state.",
     });
     setBusyScenario(null);
   };
@@ -469,12 +457,9 @@ export function App() {
       return;
     }
 
-    const { result, state: nextState } = mockControlPlane.scan(fastHold);
-    setState(nextState);
-    setDiagnostics(mockControlPlane.getDiagnosticsPreview());
     setStatusBanner({
-      tone: result.anomalies === 0 ? "success" : "info",
-      text: `[Preview] Service scan complete (${result.anomalies} anomalies found).`,
+      tone: "warn",
+      text: "Connect to a live Sentinel-PCC backend before scanning services.",
     });
     setBusyScenario(null);
   };
@@ -509,20 +494,9 @@ export function App() {
       return;
     }
 
-    const { incident, state: nextState } = mockControlPlane.approve(
-      verdictId,
-      operator,
-      fastHold
-    );
-    nextState.incidents = sortIncidentsNewestFirst(nextState.incidents);
-    setState(nextState);
-    setDiagnostics(mockControlPlane.getDiagnosticsPreview());
-    if (incident) {
-      setSelectedIncidentId(incident.incident_id);
-    }
     setStatusBanner({
-      tone: "success",
-      text: `[Preview] HITL approved by ${operator}; hold-window verified healthy recovery.`,
+      tone: "warn",
+      text: "Connect to a live Sentinel-PCC backend to sign HITL approvals.",
     });
     setIsHitlActionPending(false);
   };
@@ -554,20 +528,9 @@ export function App() {
       return;
     }
 
-    const { incident, state: nextState } = mockControlPlane.reject(
-      verdictId,
-      operator,
-      reason
-    );
-    nextState.incidents = sortIncidentsNewestFirst(nextState.incidents);
-    setState(nextState);
-    setDiagnostics(mockControlPlane.getDiagnosticsPreview());
-    if (incident) {
-      setSelectedIncidentId(incident.incident_id);
-    }
     setStatusBanner({
       tone: "warn",
-      text: `[Preview] HITL vetoed by ${operator}; logged to PoEM ledger.`,
+      text: "Connect to a live Sentinel-PCC backend to reject HITL actions.",
     });
     setIsHitlActionPending(false);
   };
@@ -587,8 +550,43 @@ export function App() {
       return;
     }
 
-    setSimResult(mockControlPlane.simulateRemediation(req));
+    setSimError("Connect to a live Sentinel-PCC backend before running What-If simulations.");
     setIsSimulating(false);
+  };
+
+  const handleIngestTelemetry = async (
+    payload: unknown,
+    sourceFormat: "auto" | "simple" | "alertmanager" | "otlp",
+    autoHeal: boolean
+  ) => {
+    if (!isLive) {
+      setStatusBanner({
+        tone: "warn",
+        text: "Connect to the live control plane before pushing telemetry.",
+      });
+      return;
+    }
+    setIsIngesting(true);
+    try {
+      const res = await ingestTelemetryAuto(payload, controlPlaneToken, {
+        sourceFormat,
+        autoHeal,
+        fastHold,
+      });
+      await syncLiveState(true);
+      setStatusBanner({
+        tone: "success",
+        text: `Ingested live ${res.detected_format} telemetry (${res.node_count} services, ${res.span_count} spans, ${res.alert_count} alerts).`,
+      });
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : "Ingestion failed";
+      const message = rawMsg.startsWith("HTTP 401")
+        ? "Unauthorized (401): enter your Operator Token in Settings & Auth."
+        : rawMsg;
+      setStatusBanner({ tone: "error", text: `Telemetry ingest failed: ${message}` });
+    } finally {
+      setIsIngesting(false);
+    }
   };
 
   const handleResetBreakers = async () => {
@@ -633,18 +631,10 @@ export function App() {
       return;
     }
 
-    const previewPack = mockControlPlane.getEvidencePack(incidentId);
-    if (previewPack) {
-      triggerTextDownload(
-        `${incidentId}-evidence-pack.json`,
-        JSON.stringify(previewPack, null, 2),
-        "application/json;charset=utf-8"
-      );
-      setStatusBanner({
-        tone: "success",
-        text: `[Preview] Exported forensic evidence pack for ${incidentId}.`,
-      });
-    }
+    setStatusBanner({
+      tone: "warn",
+      text: "Connect to a live Sentinel-PCC backend to export forensic evidence packs.",
+    });
   };
 
   const handleExportLedgerChain = async () => {
@@ -669,21 +659,10 @@ export function App() {
       return;
     }
 
-    triggerTextDownload(
-      "sentinel-poem-ledger-export.json",
-      JSON.stringify(
-        {
-          kernel: state.health.kernel,
-          chain_valid: state.ledgerVerify.chain_valid,
-          errors: state.ledgerVerify.errors,
-          entry_count: state.ledger.length,
-          entries: state.ledger,
-        },
-        null,
-        2
-      ),
-      "application/json;charset=utf-8"
-    );
+    setStatusBanner({
+      tone: "warn",
+      text: "Connect to a live Sentinel-PCC backend to export the PoEM ledger.",
+    });
   };
 
   const selectedIncident = useMemo(() => {
@@ -696,15 +675,19 @@ export function App() {
   }, [state.incidents, selectedIncidentId]);
 
   const telemetryAgeSec = useMemo(() => {
-    if (!isLive) {
-      return 0.4;
+    if (!isLive || state.telemetry.snapshot.nodes.length === 0) {
+      return 0.0;
     }
     const capturedMs = Date.parse(state.telemetry.snapshot.captured_at);
     if (Number.isNaN(capturedMs)) return 0.0;
     return Math.max(0, (nowMs - capturedMs) / 1000);
-  }, [isLive, nowMs, state.telemetry.snapshot.captured_at]);
+  }, [isLive, nowMs, state.telemetry.snapshot.captured_at, state.telemetry.snapshot.nodes.length]);
 
   const isProdMode = isLive && state.health.environment === "prod";
+  const isPushMode =
+    isLive &&
+    (state.telemetry.snapshot.snapshot_id === "snap-awaiting-ingest" ||
+      state.health.environment !== "sandbox");
   const pendingHitlCount = useMemo(
     () =>
       state.incidents.filter(
@@ -886,7 +869,9 @@ export function App() {
           </div>
 
           <DemoControlBar
+            isLive={isLive}
             isProdMode={isProdMode}
+            isPushMode={isPushMode}
             monitorStatus={state.monitorStatus}
             busyScenario={busyScenario}
             statusBanner={statusBanner}
@@ -895,6 +880,32 @@ export function App() {
             onReset={() => void handleResetSandbox()}
             onOpenSimulator={() => openSimulatorForTarget()}
             onOpenTokenSettings={openTokenSettings}
+          />
+
+          <PlugAndPlayPanel
+            isLive={isLive}
+            nodeCount={state.telemetry.snapshot.nodes.length}
+            controlPlaneBaseUrl={controlPlaneBaseUrl}
+            controlPlaneToken={controlPlaneToken}
+            onChangeControlPlaneBaseUrl={(url) => {
+              const saved = saveControlPlaneBaseUrl(url);
+              setControlPlaneBaseUrl(saved);
+              firstProbeRef.current = true;
+              if (isDesktopApp && window.sentinelDesktop?.setServerUrl) {
+                void window.sentinelDesktop.setServerUrl(saved);
+              }
+            }}
+            onChangeControlPlaneToken={(token) => {
+              setControlPlaneToken(token);
+              saveControlPlaneToken(token);
+            }}
+            onConnect={() => {
+              firstProbeRef.current = true;
+              void syncLiveState(true);
+            }}
+            onOpenDevSetup={() => setDevSetupOpen(true)}
+            onIngestTelemetry={handleIngestTelemetry}
+            isIngesting={isIngesting}
           />
 
           {/* Quiet 4-Step Mental Model Guide */}
@@ -909,6 +920,10 @@ export function App() {
               </span>
             ))}
           </div>
+
+          {activeSection === "overview" && (
+            <OperationsGuidePanel controlPlaneBaseUrl={controlPlaneBaseUrl} />
+          )}
 
           {showTopology && (
             <TopologyHealthPanel

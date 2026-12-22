@@ -190,13 +190,13 @@ export function HeaderBar({
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded border border-[#FF9900]/40 bg-[#FF9900]/10 px-2 py-0.5 text-xs font-medium text-[#FFB84D]">
                 <WifiOff className="h-3 w-3 text-[#FF9900]" aria-hidden="true" />
-                <span>Demo Preview</span>
+                <span>Disconnected</span>
                 <button
                   type="button"
                   onClick={onRetryLive}
                   className="ml-0.5 rounded border border-[#FF9900]/45 bg-[#FF9900]/20 px-1.5 py-0.5 text-[11px] font-semibold text-[#FFE0B2] transition-colors hover:bg-[#FF9900]/30"
                 >
-                  Reconnect
+                  Connect
                 </button>
               </span>
             )}

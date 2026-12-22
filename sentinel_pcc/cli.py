@@ -563,16 +563,31 @@ def _port_open(host: str, port: int) -> bool:
         return s.connect_ex((connect_host, port)) == 0
 
 
+def _resolve_default_config(explicit: str | None) -> Path | None:
+    if explicit:
+        return Path(explicit).resolve()
+    env_cfg = os.getenv("SENTINEL_CONFIG_PATH", "").strip()
+    if env_cfg and Path(env_cfg).is_file():
+        return Path(env_cfg).resolve()
+    for candidate in (Path.cwd() / "sentinel.yaml", _repo_root() / "sentinel.yaml"):
+        if candidate.is_file():
+            return candidate.resolve()
+    return None
+
+
 def _run_up(args: argparse.Namespace) -> int:
     repo = _repo_root()
     env = dict(os.environ)
     env["PYTHONPATH"] = str(repo) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    env.setdefault("SENTINEL_ENV", "sandbox")
-    env.setdefault("SENTINEL_LLM_PROVIDER", "mock")
+    resolved_cfg = _resolve_default_config(args.config)
+    if resolved_cfg is not None:
+        env["SENTINEL_CONFIG_PATH"] = str(resolved_cfg)
+        env.setdefault("SENTINEL_ENV", "staging")
+    else:
+        env.setdefault("SENTINEL_ENV", "sandbox")
+    env.setdefault("SENTINEL_LLM_PROVIDER", "rule_based")
     env.setdefault("SENTINEL_SANDBOX_TOKEN", "dev-sandbox-token")
     env.setdefault("SENTINEL_LEDGER_PATH", str(Path.home() / ".sentinel-pcc" / "poem_ledger.db"))
-    if args.config:
-        env["SENTINEL_CONFIG_PATH"] = str(Path(args.config).resolve())
 
     probe_host = _client_host(args.host)
     cp_url = f"http://{probe_host}:{args.port}"
@@ -580,7 +595,8 @@ def _run_up(args: argparse.Namespace) -> int:
     procs: list[subprocess.Popen[Any]] = []
 
     try:
-        if not args.no_sandbox:
+        use_sandbox_target = not args.no_sandbox and resolved_cfg is None
+        if use_sandbox_target:
             env["SENTINEL_SANDBOX_MODE"] = "http"
             env["SENTINEL_TARGET_BASE_URL"] = sb_url
             if not _port_open(probe_host, args.sandbox_port):
@@ -605,7 +621,8 @@ def _run_up(args: argparse.Namespace) -> int:
                     print(f"Error: Target sandbox failed to become healthy at {sb_url}", file=sys.stderr)
                     return 1
         else:
-            env.setdefault("SENTINEL_SANDBOX_MODE", "memory")
+            if resolved_cfg is None:
+                env.setdefault("SENTINEL_SANDBOX_MODE", "memory")
 
         if _port_open(probe_host, args.port):
             print(f"Sentinel-PCC Control Plane already listening at {cp_url}")
@@ -843,13 +860,14 @@ def main(argv: list[str] | None = None) -> int:
             import uvicorn
             from sentinel_pcc.plugin import create_airlock
 
-            if not args.config and not os.getenv("SENTINEL_CONFIG_PATH"):
-                os.environ.setdefault("SENTINEL_ENV", "sandbox")
-                os.environ.setdefault(
-                    "SENTINEL_LEDGER_PATH",
-                    str(Path.home() / ".sentinel-pcc" / "poem_ledger.db"),
-                )
-            airlock = create_airlock(args.config)
+            resolved_cfg = _resolve_default_config(args.config)
+            cfg_arg = str(resolved_cfg) if resolved_cfg is not None else None
+            os.environ.setdefault("SENTINEL_ENV", "staging" if resolved_cfg is not None else "sandbox")
+            os.environ.setdefault(
+                "SENTINEL_LEDGER_PATH",
+                str(Path.home() / ".sentinel-pcc" / "poem_ledger.db"),
+            )
+            airlock = create_airlock(cfg_arg)
             uvicorn.run(airlock.app(), host=args.host, port=args.port)
             return 0
 

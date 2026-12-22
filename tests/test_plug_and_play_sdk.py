@@ -235,3 +235,113 @@ def test_sentinel_yaml_and_cli_init_check(tmp_path: Path) -> None:
     assert cli_main(["init", "-o", str(out_yaml)]) == 0
     assert cli_main(["init", "-o", str(out_yaml)]) == 2  # refuses silent overwrite without --force
     assert cli_main(["check", "-c", str(out_yaml)]) == 0
+
+
+def test_real_server_plug_and_play_without_mock_leakage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When plugged into a non-sandbox server with real assets, zero fake inventory leaks and custom SHAs pass TVK."""
+    monkeypatch.setenv("SENTINEL_ENV", "staging")
+    monkeypatch.setenv("SENTINEL_LLM_PROVIDER", "rule_based")
+    monkeypatch.setenv("SENTINEL_CONTROL_PLANE_TOKEN", "staging-server-token-32bytes!!")
+    monkeypatch.setenv("SENTINEL_HMAC_SECRET", "staging-hmac-secret-32bytes!!")
+
+    server_yaml = tmp_path / "sentinel.yaml"
+    server_yaml.write_text(
+        "\n".join(
+            [
+                'version: "1.0"',
+                "environment: staging",
+                f"ledger_path: {(tmp_path / 'server_ledger.db').as_posix()}",
+                "eops_file: eops/starter_eops.yaml",
+                "services:",
+                "  - asset_id: prod-billing-api",
+                "    asset_type: service",
+                '    allowed_git_shas: ["rel-2026-12-01"]',
+                "    environment: staging",
+                "  - asset_id: prod-postgres-db",
+                "    asset_type: database",
+                '    allowed_git_shas: ["pg16-lts"]',
+                "    environment: staging",
+                "telemetry:",
+                "  mode: push",
+                "actuator:",
+                "  mode: memory",
+                "guardrails:",
+                "  alpha: 0.75",
+                "  ttl_seconds: 10.0",
+                "  hold_window_sec: 1.0",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    airlock = SentinelAirlock.from_yaml(server_yaml, hmac_secret="staging-hmac-secret-32bytes!!")
+    executed_targets: list[tuple[str, str | None]] = []
+
+    @airlock.on_execute("prod-billing-api")
+    def _exec_billing(intent: RemediationIntent) -> tuple[bool, str]:
+        executed_targets.append((intent.target_id, intent.target_git_sha))
+        return (True, f"remediated:{intent.target_id}:{intent.target_git_sha}")
+
+    with TestClient(airlock.app()) as client:
+        inv_items = client.get("/api/v1/inventory").json()
+        asset_ids = {item["asset_id"] for item in inv_items}
+        # Zero fake sandbox assets in real server inventory
+        for fake_id in ("orders-service", "orders-db", "api-gateway", "session-cache"):
+            assert fake_id not in asset_ids
+        assert "prod-billing-api" in asset_ids
+        assert "prod-postgres-db" in asset_ids
+
+        # Clean empty initial telemetry state
+        st0 = client.get("/api/v1/state").json()
+        assert st0["snapshot"]["snapshot"]["nodes"] == []
+        assert st0["incidents"] == []
+        assert st0["ledger"] == []
+
+        # Push anomalous live server metrics and auto-verify through TVK
+        payload = {
+            "services": [
+                {
+                    "service_id": "prod-billing-api",
+                    "node_type": "service",
+                    "replicas": 3,
+                    "healthy_replicas": 3,
+                    "cpu_util": 0.48,
+                    "mem_util": 0.92,
+                    "p99_latency_ms": 140.0,
+                    "error_rate": 0.01,
+                    "current_git_sha": "rel-2026-12-01",
+                },
+                {
+                    "service_id": "prod-postgres-db",
+                    "node_type": "database",
+                    "replicas": 1,
+                    "healthy_replicas": 1,
+                    "cpu_util": 0.32,
+                    "mem_util": 0.45,
+                    "p99_latency_ms": 18.0,
+                    "error_rate": 0.0,
+                    "active_connections": 25,
+                    "max_connections": 100,
+                    "current_git_sha": "pg16-lts",
+                },
+            ],
+            "edges": [{"source": "prod-billing-api", "target": "prod-postgres-db"}],
+        }
+        headers = {"X-Control-Plane-Token": "staging-server-token-32bytes!!"}
+        ingest_resp = client.post(
+            "/api/v1/telemetry/ingest/auto",
+            json={"payload": payload, "source_format": "simple", "auto_heal": True, "fast_hold": True},
+            headers=headers,
+        )
+        assert ingest_resp.status_code == 200
+        body = ingest_resp.json()
+        assert body["status"] == "ingested"
+        inc = body["auto_heal_result"]["incident"]
+        assert inc["bundle"]["intent"]["target_id"] == "prod-billing-api"
+        assert inc["bundle"]["intent"]["target_git_sha"] == "rel-2026-12-01"
+        assert inc["verdict"]["status"] == "approved_auto"
+        assert executed_targets[0] == ("prod-billing-api", "rel-2026-12-01")
+        assert inc["hold_verification"]["rollback_triggered"] is True

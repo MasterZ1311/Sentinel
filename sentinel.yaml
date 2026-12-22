@@ -1,0 +1,37 @@
+# Sentinel-PCC Plug-and-Play Configuration
+# Zero mock data: boots in telemetry push mode and listens on:
+#   POST /api/v1/telemetry/ingest/auto  (OTLP, Prometheus Alertmanager, or JSON)
+#   POST /api/v1/telemetry/ingest       (Native TelemetrySnapshot)
+
+version: "1.0"
+environment: staging
+ledger_path: ./data/poem_ledger.db
+eops_file: eops/starter_eops.yaml
+
+# Register your production/staging services and CI-verified Git SHAs here:
+# services:
+#   - asset_id: checkout-api
+#     asset_type: service
+#     allowed_git_shas:
+#       - a1b2c3d4
+#     environment: staging
+services: []
+
+telemetry:
+  mode: push
+
+# Safe local execution mode by default (zero external dependencies).
+# Switch mode to "webhook" and set webhook_url for live cluster actuation:
+actuator:
+  mode: memory
+  # mode: webhook
+  # webhook_url: https://ops-runner.internal/sentinel/actuate
+  # webhook_timeout_sec: 15.0
+
+guardrails:
+  alpha: 0.75
+  ttl_seconds: 10.0
+  hold_window_sec: 30.0
+  latch_max_r: 3
+  latch_window_sec: 300
+  shadow_mode: false

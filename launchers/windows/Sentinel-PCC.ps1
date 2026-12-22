@@ -16,6 +16,7 @@ param(
     [string]$RemoteUrl = "",
     [string]$ConfigPath = "",
     [string]$PythonExe = "",
+    [switch]$Sandbox,
     [switch]$NoSandbox,
     [switch]$BrowserOnly,
     [switch]$Headless,
@@ -155,7 +156,28 @@ if (-not (Test-Path $DashboardDist)) {
 
 $env:PYTHONPATH = $RepoRoot
 $env:PYTHONUNBUFFERED = "1"
-if ([string]::IsNullOrWhiteSpace($env:SENTINEL_ENV)) { $env:SENTINEL_ENV = "sandbox" }
+$ResolvedConfigPath = $ConfigPath
+if ([string]::IsNullOrWhiteSpace($ResolvedConfigPath) -and -not [string]::IsNullOrWhiteSpace($env:SENTINEL_CONFIG_PATH)) {
+    $ResolvedConfigPath = $env:SENTINEL_CONFIG_PATH
+}
+if ([string]::IsNullOrWhiteSpace($ResolvedConfigPath) -and -not $Sandbox) {
+    $DefaultYaml = Join-Path $RepoRoot "sentinel.yaml"
+    if (Test-Path $DefaultYaml) {
+        $ResolvedConfigPath = $DefaultYaml
+    }
+}
+if (-not [string]::IsNullOrWhiteSpace($ResolvedConfigPath)) {
+    if (-not (Test-Path $ResolvedConfigPath)) {
+        throw "ConfigPath does not exist: $ResolvedConfigPath"
+    }
+    $env:SENTINEL_CONFIG_PATH = (Resolve-Path $ResolvedConfigPath).Path
+    if ([string]::IsNullOrWhiteSpace($env:SENTINEL_ENV)) {
+        $env:SENTINEL_ENV = "staging"
+    }
+}
+elseif ([string]::IsNullOrWhiteSpace($env:SENTINEL_ENV)) {
+    $env:SENTINEL_ENV = "sandbox"
+}
 if ([string]::IsNullOrWhiteSpace($env:SENTINEL_LEDGER_PATH)) {
     $env:SENTINEL_LEDGER_PATH = (Join-Path $AppDataDir "poem_ledger.db")
 }
@@ -163,17 +185,12 @@ if ([string]::IsNullOrWhiteSpace($env:SENTINEL_SANDBOX_TOKEN)) {
     $env:SENTINEL_SANDBOX_TOKEN = "dev-sandbox-token"
 }
 if ([string]::IsNullOrWhiteSpace($env:SENTINEL_LLM_PROVIDER)) {
-    $env:SENTINEL_LLM_PROVIDER = "mock"
-}
-if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
-    if (-not (Test-Path $ConfigPath)) {
-        throw "ConfigPath does not exist: $ConfigPath"
-    }
-    $env:SENTINEL_CONFIG_PATH = (Resolve-Path $ConfigPath).Path
+    $env:SENTINEL_LLM_PROVIDER = "rule_based"
 }
 
+$SkipSandboxTarget = $NoSandbox.IsPresent -or (-not $Sandbox.IsPresent -and -not [string]::IsNullOrWhiteSpace($ResolvedConfigPath))
 $sandboxPid = $null
-if (-not $NoSandbox) {
+if (-not $SkipSandboxTarget) {
     $env:SENTINEL_SANDBOX_MODE = "http"
     $env:SENTINEL_TARGET_BASE_URL = $SandboxUrl
     if (Test-ControlPlaneHealthy -BaseUrl $SandboxUrl) {
@@ -191,7 +208,7 @@ if (-not $NoSandbox) {
             -PassThru
         $sandboxPid = $sbProc.Id
 
-        $sbDeadline = (Get-Date).AddSeconds(15)
+        $sbDeadline = (Get-Date).AddSeconds(35)
         $sbReady = $false
         while ((Get-Date) -lt $sbDeadline) {
             if ($sbProc.HasExited) {
@@ -209,7 +226,7 @@ if (-not $NoSandbox) {
         }
     }
 }
-elseif ([string]::IsNullOrWhiteSpace($env:SENTINEL_SANDBOX_MODE)) {
+elseif ([string]::IsNullOrWhiteSpace($ResolvedConfigPath) -and [string]::IsNullOrWhiteSpace($env:SENTINEL_SANDBOX_MODE)) {
     $env:SENTINEL_SANDBOX_MODE = "memory"
 }
 
@@ -223,7 +240,7 @@ $cpProc = Start-Process -FilePath $Py `
     -WindowStyle Hidden `
     -PassThru
 
-$cpDeadline = (Get-Date).AddSeconds(20)
+$cpDeadline = (Get-Date).AddSeconds(45)
 $ready = $false
 while ((Get-Date) -lt $cpDeadline) {
     if ($cpProc.HasExited) {

@@ -1,7 +1,7 @@
 # Sentinel-PCC Technology Stack & Justification Manual (`STACK.md`)
 
 **Project:** TRIVORA 2026: Project Sentinel — **Sentinel-PCC** (*Proof-Carrying Autonomous Operations & $N-1$ Contingency Airlock*)  
-**Governing Specs:** [PROJECT SENTINEL.pdf](file:///e:/Sentinel/PROJECT%20SENTINEL.pdf) (`§5.1–§5.3`, `§7`) · [INNOVATION_DOSSIER.md](file:///e:/Sentinel/INNOVATION_DOSSIER.md) (`§11–§14`, `§26`)  
+**Governing Specs:** [PROJECT SENTINEL.pdf](../PROJECT%20SENTINEL.pdf) (`§5.1–§5.3`, `§7`) · [INNOVATION_DOSSIER.md](../INNOVATION_DOSSIER.md) (`§11–§14`, `§26`)  
 
 ---
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -137,6 +138,7 @@ class AnomalyDetector:
         latency_threshold_ms: float = 250.0,
         error_rate_threshold: float = 0.03,
         db_pool_threshold: float = 0.65,
+        baseline_shas: dict[str, str] | None = None,
     ) -> None:
         self.ewma_alpha = (
             min(1.0, max(1e-6, float(ewma_alpha))) if math.isfinite(ewma_alpha) else 0.25
@@ -151,7 +153,22 @@ class AnomalyDetector:
         self._max_tracked_series = 4096
         self._max_tracked_services = 1024
         self._stats: OrderedDict[tuple[str, str], _RollingMetricStats] = OrderedDict()
-        self._baseline_shas: OrderedDict[str, str] = OrderedDict(_DEFAULT_GOOD_SHAS)
+        if baseline_shas is not None:
+            self._baseline_shas: OrderedDict[str, str] = OrderedDict(baseline_shas)
+        elif not os.getenv("SENTINEL_CONFIG_PATH", "").strip():
+            self._baseline_shas = OrderedDict(_DEFAULT_GOOD_SHAS)
+        else:
+            self._baseline_shas = OrderedDict()
+
+    def set_baseline_sha(self, service_id: str, sha: str) -> None:
+        """Record or update a trusted baseline SHA for runtime anomaly detection."""
+        if not service_id or not sha:
+            return
+        with self._lock:
+            self._baseline_shas[service_id] = sha
+            self._baseline_shas.move_to_end(service_id)
+            while len(self._baseline_shas) > self._max_tracked_services:
+                self._baseline_shas.popitem(last=False)
 
     def _get_stats(self, node: ServiceNode, metric_key: str) -> _RollingMetricStats:
         key = (node.service_id, metric_key)

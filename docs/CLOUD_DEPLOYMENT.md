@@ -1,6 +1,6 @@
 # Sentinel-PCC Cloud Deployment & Infrastructure Runbook (`CLOUD_DEPLOYMENT.md`)
 
-**Governing Specs:** [PROJECT SENTINEL.pdf](file:///e:/Sentinel/PROJECT%20SENTINEL.pdf) (`§5.2` Cloud Computing & `§6` Deliverable #2) · [STACK.md](file:///e:/Sentinel/docs/STACK.md) · [BASE_SOLUTION.md](file:///e:/Sentinel/docs/BASE_SOLUTION.md)  
+**Governing Specs:** [PROJECT SENTINEL.pdf](../PROJECT%20SENTINEL.pdf) (`§5.2` Cloud Computing & `§6` Deliverable #2) · [STACK.md](STACK.md) · [BASE_SOLUTION.md](BASE_SOLUTION.md)  
 **Target Budget:** **Tier 0 (`$0 – $25 / mo`)** with clear migration paths to Tier 1 (`$50 – $800 / mo`) and Tier 2/3 (`$2,000 – $25,000 / mo`).
 
 ---
@@ -17,15 +17,15 @@ flowchart LR
     CP -->|"sandbox_net (internal: true)\nX-Sandbox-Token"| SB["sentinel-target-sandbox (UID 10002, read-only rootfs)\n3-Tier App + Prometheus /metrics (:8010)"]
 ```
 
-- **`deploy/Dockerfile.controlplane`:** Multi-stage build (`node:22-alpine` builds `dashboard/dist`; `python:3.13-slim` installs `pyproject.toml` dependencies into `/opt/venv`). Runs `uvicorn sentinel_pcc.app:app` as non-root `UID 10001` (`sentinel`), serves both the FastAPI TVK/orchestrator API and the built Vite SPA (`SENTINEL_DASHBOARD_DIST=/app/dashboard/dist` mounted via [`sentinel_pcc/ui_routes.py`](file:///e:/Sentinel/sentinel_pcc/ui_routes.py)), writes only to `/data` (`SENTINEL_LEDGER_PATH=/data/poem_ledger.db`) and `/tmp`, and embeds **zero** secrets.
-- **`deploy/Dockerfile.sandbox`:** Minimal `python:3.13-slim` non-root container (`UID 10002`, `sandbox`) running [`sandbox/target_app.py`](file:///e:/Sentinel/sandbox/target_app.py) (`:8010`). Copies **only** `sandbox/`—containing zero `sentinel_pcc/` control-plane code, zero `eops/`, and zero control-plane secrets.
-- **`deploy/Dockerfile.dashboard`:** Optional standalone `node:22-alpine` -> `nginx:1.27-alpine` non-root SPA image using [`deploy/nginx.dashboard.conf`](file:///e:/Sentinel/deploy/nginx.dashboard.conf) (`8080`) for split-UI/CDN deployments (enabled in Compose via `--profile split-ui`).
+- **`deploy/Dockerfile.controlplane`:** Multi-stage build (`node:22-alpine` builds `dashboard/dist`; `python:3.13-slim` installs `pyproject.toml` dependencies into `/opt/venv`). Runs `uvicorn sentinel_pcc.app:app` as non-root `UID 10001` (`sentinel`), serves both the FastAPI TVK/orchestrator API and the built Vite SPA (`SENTINEL_DASHBOARD_DIST=/app/dashboard/dist` mounted via [`sentinel_pcc/ui_routes.py`](../sentinel_pcc/ui_routes.py)), writes only to `/data` (`SENTINEL_LEDGER_PATH=/data/poem_ledger.db`) and `/tmp`, and embeds **zero** secrets.
+- **`deploy/Dockerfile.sandbox`:** Minimal `python:3.13-slim` non-root container (`UID 10002`, `sandbox`) running [`sandbox/target_app.py`](../sandbox/target_app.py) (`:8010`). Copies **only** `sandbox/`—containing zero `sentinel_pcc/` control-plane code, zero `eops/`, and zero control-plane secrets.
+- **`deploy/Dockerfile.dashboard`:** Optional standalone `node:22-alpine` -> `nginx:1.27-alpine` non-root SPA image using [`deploy/nginx.dashboard.conf`](../deploy/nginx.dashboard.conf) (`8080`) for split-UI/CDN deployments (enabled in Compose via `--profile split-ui`).
 
 ---
 
 ## 2. Fail-Closed Production Configuration & Security Hardening
 
-[`sentinel_pcc/app.py`](file:///e:/Sentinel/sentinel_pcc/app.py), [`sentinel_pcc/wiring.py`](file:///e:/Sentinel/sentinel_pcc/wiring.py), and [`sentinel_pcc/remediation/actuator.py`](file:///e:/Sentinel/sentinel_pcc/remediation/actuator.py) enforce **fail-closed** startup and authorization when `SENTINEL_ENV=prod`:
+[`sentinel_pcc/app.py`](../sentinel_pcc/app.py), [`sentinel_pcc/wiring.py`](../sentinel_pcc/wiring.py), and [`sentinel_pcc/remediation/actuator.py`](../sentinel_pcc/remediation/actuator.py) enforce **fail-closed** startup and authorization when `SENTINEL_ENV=prod`:
 
 | Environment Variable | Production (`SENTINEL_ENV=prod`) Behavior | Default / Template |
 | :--- | :--- | :--- |
@@ -38,7 +38,7 @@ flowchart LR
 | `SENTINEL_SANDBOX_MODE` / `SENTINEL_TARGET_BASE_URL` | `http` + `http://target-sandbox:8010` (or scheme-less Render `host:port`, auto-normalized to `http://`) for multi-container out-of-band isolation; `memory` for single-container `$0/mo` serverless free tiers. | `http` (Compose/K8s/Render) / `memory` (Fly single-VM default) |
 
 > [!IMPORTANT]
-> **SecOps Defense-in-Depth Note for Public Internet Exposure:** In `SENTINEL_ENV=prod`, mutating endpoints require `X-Control-Plane-Token` and `/api/v1/demo/*` returns `403`. `GET /api/v1/telemetry/snapshot` and `GET /api/v1/incidents` scrub `snapshot.active_alerts` on read, and you can optionally set `SENTINEL_REQUIRE_AUTH_FOR_READS=true` (matching the dashboard `X-Control-Plane-Token` header) or enable edge `basic_auth` in [`deploy/Caddyfile`](file:///e:/Sentinel/deploy/Caddyfile) when exposing `prod` on the public internet.
+> **SecOps Defense-in-Depth Note for Public Internet Exposure:** In `SENTINEL_ENV=prod`, mutating endpoints require `X-Control-Plane-Token` and `/api/v1/demo/*` returns `403`. `GET /api/v1/telemetry/snapshot` and `GET /api/v1/incidents` scrub `snapshot.active_alerts` on read, and you can optionally set `SENTINEL_REQUIRE_AUTH_FOR_READS=true` (matching the dashboard `X-Control-Plane-Token` header) or enable edge `basic_auth` in [`deploy/Caddyfile`](../deploy/Caddyfile) when exposing `prod` on the public internet.
 
 ### Container & AWS EC2 Host Security Controls Applied
 - **Non-root UIDs:** Control Plane (`10001:10001`), Target Sandbox (`10002:10002`), Nginx Dashboard (`nginx` / `101`), Kubernetes PodSecurity `restricted`.
@@ -91,7 +91,7 @@ Uses Cloud Run Gen2 multi-container revision (`controlplane` on `:8080` + `targe
    openssl rand -hex 32 | gcloud secrets create sentinel-control-plane-token --data-file=-
    openssl rand -hex 32 | gcloud secrets create sentinel-sandbox-token --data-file=-
    ```
-3. Replace `PROJECT_ID` / `REGION` placeholders in [`deploy/cloudrun.yaml`](file:///e:/Sentinel/deploy/cloudrun.yaml) and deploy:
+3. Replace `PROJECT_ID` / `REGION` placeholders in [`deploy/cloudrun.yaml`](../deploy/cloudrun.yaml) and deploy:
    ```bash
    sed "s/PROJECT_ID/$PROJECT_ID/g; s/REGION/$REGION/g" deploy/cloudrun.yaml | gcloud run services replace - --region "$REGION"
    ```
@@ -130,7 +130,7 @@ Deploys `sentinel-pcc-controlplane` (Docker web service with `/data` persistent 
 ---
 
 ### Option E — Kubernetes Base (`deploy/k8s/`, PodSecurity `restricted`)
-Includes [`namespace.yaml`](file:///e:/Sentinel/deploy/k8s/namespace.yaml), [`controlplane.yaml`](file:///e:/Sentinel/deploy/k8s/controlplane.yaml), [`sandbox.yaml`](file:///e:/Sentinel/deploy/k8s/sandbox.yaml), [`ingress.yaml`](file:///e:/Sentinel/deploy/k8s/ingress.yaml), [`secret.example.yaml`](file:///e:/Sentinel/deploy/k8s/secret.example.yaml), and [`kustomization.yaml`](file:///e:/Sentinel/deploy/k8s/kustomization.yaml).
+Includes [`namespace.yaml`](../deploy/k8s/namespace.yaml), [`controlplane.yaml`](../deploy/k8s/controlplane.yaml), [`sandbox.yaml`](../deploy/k8s/sandbox.yaml), [`ingress.yaml`](../deploy/k8s/ingress.yaml), [`secret.example.yaml`](../deploy/k8s/secret.example.yaml), and [`kustomization.yaml`](../deploy/k8s/kustomization.yaml).
 
 ```bash
 kubectl create namespace sentinel-pcc
@@ -146,7 +146,7 @@ kubectl apply -k deploy/k8s
 
 ## 4. Live Cloud Smoke Verification (`deploy/verify_cloud.ps1` & `curl`)
 
-Run [`deploy/verify_cloud.ps1`](file:///e:/Sentinel/deploy/verify_cloud.ps1) against any deployed URL:
+Run [`deploy/verify_cloud.ps1`](../deploy/verify_cloud.ps1) against any deployed URL:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File deploy/verify_cloud.ps1 `
