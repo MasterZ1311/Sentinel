@@ -1,4 +1,6 @@
 import type {
+  ChaosExperimentResult,
+  ChaosExperimentSpec,
   ControlPlaneState,
   DemoScenarioId,
   DeveloperDiagnosticsState,
@@ -12,11 +14,13 @@ import type {
   MonitorStatus,
   PoEMLedgerEntry,
   ResilienceStatus,
+  RuntimeCapabilities,
   SignedInventoryEntry,
   SimulateRequest,
   SimulationResult,
   SLOStatusSummary,
   SymptomEOP,
+  TelemetryHistoryPoint,
   TelemetrySnapshot,
   TelemetrySnapshotPayload,
 } from "./types";
@@ -177,6 +181,7 @@ export async function fetchControlPlaneState(
     fetchJson<HealthResponse>(resolveApiUrl("/health"), {}, 5000),
     fetchJson<{
       snapshot: TelemetrySnapshotPayload;
+      telemetry_history?: TelemetryHistoryPoint[];
       incidents: IncidentRecord[];
       eval_summary: EvalSummary;
       ledger: PoEMLedgerEntry[];
@@ -184,6 +189,7 @@ export async function fetchControlPlaneState(
       eops: SymptomEOP[];
       monitor_status?: MonitorStatus;
       shadow_mode?: boolean;
+      capabilities?: RuntimeCapabilities;
     }>(resolveApiUrl("/api/v1/state"), { headers: authHeaders }, 6000),
     fetchJson<ExtensionsSummary>(resolveApiUrl("/api/v1/extensions"), { headers: authHeaders }, 5000).catch(
       () => EMPTY_EXTENSIONS
@@ -193,6 +199,7 @@ export async function fetchControlPlaneState(
   return {
     health,
     telemetry: statePayload.snapshot,
+    telemetryHistory: statePayload.telemetry_history ?? [],
     incidents: statePayload.incidents,
     evalSummary: statePayload.eval_summary,
     ledger: statePayload.ledger,
@@ -201,6 +208,82 @@ export async function fetchControlPlaneState(
     extensions,
     monitorStatus: statePayload.monitor_status,
     shadowMode: Boolean(statePayload.shadow_mode ?? health.shadow_mode),
+    capabilities: statePayload.capabilities ?? health.capabilities,
+  };
+}
+
+export interface StreamStateEvent {
+  state_version: number;
+  incident_count: number;
+  capabilities?: RuntimeCapabilities;
+}
+
+export function subscribeStateEvents(
+  onEvent: (eventType: string, payload: StreamStateEvent) => void,
+  onStatusChange?: (connected: boolean) => void,
+  controlPlaneToken?: string
+): () => void {
+  const controller = new AbortController();
+  let stopped = false;
+
+  const run = async () => {
+    try {
+      const response = await fetch(resolveApiUrl("/api/v1/events"), {
+        method: "GET",
+        headers: {
+          Accept: "text/event-stream",
+          ...buildAuthHeaders(controlPlaneToken),
+        },
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) {
+        onStatusChange?.(false);
+        return;
+      }
+      onStatusChange?.(true);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let currentEvent = "message";
+      while (!stopped) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sepIdx = buffer.indexOf("\n\n");
+        while (sepIdx !== -1) {
+          const chunk = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          let dataText = "";
+          currentEvent = "message";
+          for (const rawLine of chunk.split(/\r?\n/)) {
+            if (rawLine.startsWith("event:")) {
+              currentEvent = rawLine.slice(6).trim();
+            } else if (rawLine.startsWith("data:")) {
+              dataText += rawLine.slice(5).trim();
+            }
+          }
+          if (dataText) {
+            try {
+              onEvent(currentEvent, JSON.parse(dataText) as StreamStateEvent);
+            } catch {
+              // Ignore malformed keepalive frames
+            }
+          }
+          sepIdx = buffer.indexOf("\n\n");
+        }
+      }
+    } catch {
+      // Abort or transient disconnect falls back cleanly to polling
+    } finally {
+      if (!stopped) onStatusChange?.(false);
+    }
+  };
+
+  void run();
+  return () => {
+    stopped = true;
+    controller.abort();
+    onStatusChange?.(false);
   };
 }
 
@@ -248,18 +331,40 @@ export async function triggerMonitorScan(
   );
 }
 
+export async function fetchHealthStatus(): Promise<HealthResponse | null> {
+  try {
+    const res = await fetch(resolveApiUrl("/health"), {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as HealthResponse;
+  } catch {
+    return null;
+  }
+}
+
 export async function approveHitlIncident(
   verdictId: string,
   operator = "sre-oncall",
   controlPlaneToken?: string,
-  fastHold = true
+  fastHold = true,
+  opts?: { mfaCode?: string; hitlToken?: string }
 ): Promise<IncidentRecord> {
+  const headers = { ...buildAuthHeaders(controlPlaneToken) };
+  const payload: Record<string, unknown> = { operator, fast_hold: fastHold };
+  if (opts?.mfaCode) {
+    headers["X-MFA-Code"] = opts.mfaCode;
+    payload.mfa_code = opts.mfaCode;
+  }
+  if (opts?.hitlToken) {
+    payload.hitl_token = opts.hitlToken;
+  }
   return fetchJson<IncidentRecord>(
     resolveApiUrl(`/api/v1/incidents/${encodeURIComponent(verdictId)}/approve`),
     {
       method: "POST",
-      headers: buildAuthHeaders(controlPlaneToken),
-      body: JSON.stringify({ operator, fast_hold: fastHold }),
+      headers,
+      body: JSON.stringify(payload),
     },
     fastHold ? 25000 : 75000
   );
@@ -318,11 +423,21 @@ export async function exportAuditChain(
   );
 }
 
+export async function fetchChaosExperiments(
+  controlPlaneToken?: string
+): Promise<ChaosExperimentResult[]> {
+  return fetchJson<ChaosExperimentResult[]>(
+    resolveApiUrl("/api/v1/chaos/experiments"),
+    { headers: buildAuthHeaders(controlPlaneToken) },
+    5000
+  );
+}
+
 export async function fetchDeveloperDiagnostics(
   controlPlaneToken?: string
 ): Promise<DeveloperDiagnosticsState> {
   const authHeaders = buildAuthHeaders(controlPlaneToken);
-  const [sloStatus, resilienceStatus, inventory] = await Promise.all([
+  const [sloStatus, resilienceStatus, inventory, chaosExperiments] = await Promise.all([
     fetchJson<SLOStatusSummary>(resolveApiUrl("/api/v1/slos/status"), { headers: authHeaders }, 5000).catch(
       () => null
     ),
@@ -332,8 +447,24 @@ export async function fetchDeveloperDiagnostics(
     fetchJson<SignedInventoryEntry[]>(resolveApiUrl("/api/v1/inventory"), { headers: authHeaders }, 5000).catch(
       () => []
     ),
+    fetchChaosExperiments(controlPlaneToken).catch(() => []),
   ]);
-  return { sloStatus, resilienceStatus, inventory };
+  return { sloStatus, resilienceStatus, inventory, chaosExperiments };
+}
+
+export async function runChaosExperiment(
+  spec: ChaosExperimentSpec,
+  controlPlaneToken?: string
+): Promise<ChaosExperimentResult> {
+  return fetchJson<ChaosExperimentResult>(
+    resolveApiUrl("/api/v1/chaos/run"),
+    {
+      method: "POST",
+      headers: buildAuthHeaders(controlPlaneToken),
+      body: JSON.stringify(spec),
+    },
+    20000
+  );
 }
 
 export async function resetResilienceBreakers(

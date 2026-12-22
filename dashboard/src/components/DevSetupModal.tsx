@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
+import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
 import {
   Check,
   Code2,
@@ -67,15 +68,8 @@ export function DevSetupModal({
   isDesktopApp,
 }: DevSetupModalProps) {
   const [tab, setTab] = useState<SetupTab>("desktop");
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocusTrap(open, dialogRef, onClose);
 
   if (!open) return null;
 
@@ -89,7 +83,10 @@ export function DevSetupModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-[#2A3441] bg-[#161E2D] shadow-2xl">
+      <div
+        ref={dialogRef}
+        className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-[#2A3441] bg-[#161E2D] shadow-2xl"
+      >
         <div className="flex items-start justify-between gap-3 border-b border-[#2A3441] px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#FF9900]/40 bg-[#FF9900]/15 text-[#FF9900]">
@@ -178,7 +175,7 @@ export function DevSetupModal({
                     <p className="text-[11px] text-[#94A3B8]">
                       {isDesktopApp
                         ? "Native OS window, tray controls, and isolated IPC bridge are active."
-                        : "Install from Chrome/Edge address bar or Safari Share -> Add to Dock for an offline-capable app window."}
+                        : "Install from Chrome/Edge address bar or Safari Share -> Add to Dock for a standalone window with cached UI shell & offline reconnect screen (live telemetry requires a connected server)."}
                     </p>
                   </div>
                 </div>
@@ -220,7 +217,7 @@ export function DevSetupModal({
             <>
               <CopySnippet
                 title="One-Command Developer CLI Workflow"
-                code={`pip install -e .\nsentinel-pcc up --open          # Boot Control Plane + Sandbox & open standalone UI\nsentinel-pcc status              # Live health, ledger HMAC verification & monitor status\nsentinel-pcc doctor -c sentinel.yaml\nsentinel-pcc simulate --target <your-db-service> --action restart_service --replicas 1 --healthy-replicas 1\nsentinel-pcc completion powershell > sentinel-pcc.ps1   # bash | zsh | fish | powershell`}
+                code={`pip install -e .\nsentinel-pcc up --open          # Boot Control Plane (:8000) + Target Sandbox (:8010) & open UI\nsentinel-pcc up --live-host     # Sample local host CPU/RAM/TCP metrics directly\nsentinel-pcc status              # Live health, ledger HMAC verification & monitor status\nsentinel-pcc doctor -c sentinel.yaml\nsentinel-pcc simulate --target orders-db --action restart_service --replicas 1 --healthy-replicas 1\nsentinel-pcc completion powershell > sentinel-pcc.ps1   # bash | zsh | fish | powershell`}
               />
               <CopySnippet
                 title="5-Line Python Airlock SDK"
@@ -232,11 +229,11 @@ export function DevSetupModal({
           {tab === "containers" && (
             <>
               <CopySnippet
-                title="Production Docker Compose (Caddy TLS + Non-Root Read-Only Containers)"
+                title="Docker Compose Template (Caddy TLS + Non-Root Read-Only Containers — Requires Docker)"
                 code={`cp deploy/.env.prod.example deploy/.env.prod\ndocker compose --env-file deploy/.env.prod -f deploy/docker-compose.prod.yml up -d --build`}
               />
               <CopySnippet
-                title="Kubernetes Hardened Manifests (NetworkPolicy + Non-Root PodSecurity)"
+                title="Kubernetes Hardened Manifests (NetworkPolicy + PodSecurity — Replace Image Placeholders First)"
                 code={`kubectl apply -k deploy/k8s/`}
               />
             </>

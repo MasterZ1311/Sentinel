@@ -9,12 +9,13 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
-import type { LedgerVerifyResult, PoEMLedgerEntry } from "../types";
+import type { LedgerVerifyResult, PoEMLedgerEntry, RuntimeCapabilities } from "../types";
 import { formatUtcTime, getVerdictMeta, shortHash, triggerTextDownload } from "../utils";
 
 interface PoemLedgerPanelProps {
   entries: PoEMLedgerEntry[];
   verifyResult: LedgerVerifyResult;
+  capabilities?: RuntimeCapabilities;
   selectedIncidentId: string | null;
   onExportChain?: () => void;
 }
@@ -22,6 +23,7 @@ interface PoemLedgerPanelProps {
 export function PoemLedgerPanel({
   entries,
   verifyResult,
+  capabilities,
   selectedIncidentId,
   onExportChain,
 }: PoemLedgerPanelProps) {
@@ -77,9 +79,18 @@ export function PoemLedgerPanel({
               )}
               {verifyResult.chain_valid ? "Chain Verified" : "Tamper Alert"}
             </span>
+            {capabilities && (
+              <span className="rounded border border-[#2A3441] bg-[#0F1B2A] px-2 py-0.5 font-mono text-[10px] text-[#94A3B8]">
+                {capabilities.worm_checkpoint_active
+                  ? `External WORM: ${capabilities.worm_checkpoint_mode}`
+                  : "Storage: Local SQLite WAL HMAC"}
+              </span>
+            )}
           </div>
           <p className="mt-0.5 text-xs text-[#94A3B8]">
-            Tamper-evident HMAC-SHA256 record of every safety check, human decision, and rollback.
+            {capabilities?.worm_checkpoint_active
+              ? "Tamper-evident HMAC-SHA256 SQLite WAL chain paired with external WORM/KMS checkpoints."
+              : "Tamper-evident SQLite WAL HMAC-SHA256 chain (local persistence; external WORM/KMS unconfigured)."}
           </p>
         </div>
 

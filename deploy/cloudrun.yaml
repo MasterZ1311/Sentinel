@@ -44,6 +44,8 @@ spec:
           env:
             - name: SENTINEL_ENV
               value: "prod"
+            - name: SENTINEL_TRUST_PROXY_HEADERS
+              value: "true"
             - name: SENTINEL_SANDBOX_MODE
               value: "http"
             - name: SENTINEL_TARGET_BASE_URL

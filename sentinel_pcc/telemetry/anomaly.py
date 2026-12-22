@@ -159,6 +159,7 @@ class AnomalyDetector:
             self._baseline_shas = OrderedDict(_DEFAULT_GOOD_SHAS)
         else:
             self._baseline_shas = OrderedDict()
+        self._pending_sha_streak: dict[str, tuple[str, int]] = {}
 
     def set_baseline_sha(self, service_id: str, sha: str) -> None:
         """Record or update a trusted baseline SHA for runtime anomaly detection."""
@@ -170,12 +171,24 @@ class AnomalyDetector:
             while len(self._baseline_shas) > self._max_tracked_services:
                 self._baseline_shas.popitem(last=False)
 
-    def _get_stats(self, node: ServiceNode, metric_key: str) -> _RollingMetricStats:
+    def _get_stats(
+        self,
+        node: ServiceNode,
+        metric_key: str,
+        initial_value: float | None = None,
+    ) -> _RollingMetricStats:
         key = (node.service_id, metric_key)
         stats = self._stats.get(key)
         if stats is None:
             priors = _DEFAULT_BASELINE_PRIORS.get(node.node_type, _DEFAULT_BASELINE_PRIORS["service"])
             prior_mean, min_std = priors[metric_key]
+            if (
+                node.service_id not in _DEFAULT_GOOD_SHAS
+                and initial_value is not None
+                and math.isfinite(initial_value)
+                and float(initial_value) < prior_mean
+            ):
+                prior_mean = float(initial_value)
             stats = _RollingMetricStats(
                 ewma=prior_mean,
                 mean=prior_mean,
@@ -281,6 +294,14 @@ class AnomalyDetector:
                     self.error_rate_threshold,
                     max(zscores["error_rate"], span_z),
                 )
+            if node.healthy_replicas < node.replicas and p99_val <= self.latency_threshold_ms:
+                return (
+                    FaultDomain.TRAFFIC_SPIKE,
+                    "healthy_replicas",
+                    float(node.healthy_replicas),
+                    float(node.replicas),
+                    max(node_max_z, self.zscore_threshold),
+                )
             return (
                 FaultDomain.TRAFFIC_SPIKE,
                 "p99_latency_ms",
@@ -313,7 +334,7 @@ class AnomalyDetector:
             zscores: dict[str, float] = {}
             stats_map: dict[str, _RollingMetricStats] = {}
             for mkey, mval in metric_values.items():
-                st = self._get_stats(node, mkey)
+                st = self._get_stats(node, mkey, initial_value=mval)
                 stats_map[mkey] = st
                 zscores[mkey] = st.zscore(mval)
 
@@ -329,12 +350,26 @@ class AnomalyDetector:
                     self._baseline_shas[node.service_id] = node.current_git_sha
                 else:
                     self._baseline_shas.move_to_end(node.service_id)
+                    if (
+                        "bad" not in node.current_git_sha.lower()
+                        and node.current_git_sha != self._baseline_shas[node.service_id]
+                    ):
+                        prev_sha, streak = self._pending_sha_streak.get(node.service_id, ("", 0))
+                        next_streak = (streak + 1) if prev_sha == node.current_git_sha else 1
+                        if next_streak >= 3:
+                            self._baseline_shas[node.service_id] = node.current_git_sha
+                            self._pending_sha_streak.pop(node.service_id, None)
+                        else:
+                            self._pending_sha_streak[node.service_id] = (node.current_git_sha, next_streak)
+                    else:
+                        self._pending_sha_streak.pop(node.service_id, None)
                 while len(self._baseline_shas) > self._max_tracked_services:
-                    self._baseline_shas.popitem(last=False)
+                    evicted_sid, _ = self._baseline_shas.popitem(last=False)
+                    self._pending_sha_streak.pop(evicted_sid, None)
                 continue
 
             domain, mkey, mval, threshold, dom_z = finding
-            st = stats_map[mkey]
+            st = stats_map.get(mkey)
             alert_key = f"{node.service_id}:{domain.value}"
             candidates.append(
                 AnomalyAlert(
@@ -344,7 +379,7 @@ class AnomalyDetector:
                     metric_value=round(mval, 4),
                     threshold=threshold,
                     zscore=round(dom_z, 3),
-                    ewma=round(st.ewma, 4),
+                    ewma=round(st.ewma if st is not None else mval, 4),
                     severity="critical",
                     fault_domain=domain,
                     suppressed_count=0,

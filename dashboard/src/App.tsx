@@ -5,6 +5,7 @@ import {
   exportAuditChain,
   fetchControlPlaneState,
   fetchDeveloperDiagnostics,
+  fetchHealthStatus,
   fetchIncidentEvidencePack,
   ingestTelemetryAuto,
   loadControlPlaneBaseUrl,
@@ -12,9 +13,11 @@ import {
   rejectHitlIncident,
   resetDemoSandbox,
   resetResilienceBreakers,
+  runChaosExperiment,
   saveControlPlaneBaseUrl,
   saveControlPlaneToken,
   simulateRemediation,
+  subscribeStateEvents,
   triggerDemoScenario,
   triggerMonitorScan,
 } from "./api";
@@ -43,6 +46,7 @@ import {
 import { getVerdictMeta, safeFixed, triggerTextDownload } from "./utils";
 import type {
   CausalSpan,
+  ChaosExperimentSpec,
   ControlPlaneState,
   DemoScenarioId,
   DeveloperDiagnosticsState,
@@ -50,6 +54,17 @@ import type {
   SimulateRequest,
   SimulationResult,
 } from "./types";
+
+function formatControlPlaneError(err: unknown, fallback: string): string {
+  const rawMsg = err instanceof Error ? err.message : fallback;
+  if (rawMsg.startsWith("HTTP 401")) {
+    return "Unauthorized (401): enter a valid Operator Token in Settings & Auth.";
+  }
+  if (rawMsg.startsWith("HTTP 403")) {
+    return `Forbidden (403): ${rawMsg}`;
+  }
+  return rawMsg;
+}
 
 interface StatusBanner {
   tone: "info" | "success" | "warn" | "error";
@@ -94,6 +109,7 @@ export function App() {
     createEmptyDiagnosticsState()
   );
   const [isLive, setIsLive] = useState<boolean>(false);
+  const [authRequired, setAuthRequired] = useState<boolean>(false);
   const [autoPoll, setAutoPoll] = useState<boolean>(true);
   const [fastHold, setFastHold] = useState<boolean>(true);
   const [controlPlaneToken, setControlPlaneToken] = useState<string>(() =>
@@ -115,9 +131,11 @@ export function App() {
   const [isSimulating, setIsSimulating] = useState(false);
   const [isIngesting, setIsIngesting] = useState(false);
   const [isResettingBreakers, setIsResettingBreakers] = useState(false);
+  const [isRunningChaos, setIsRunningChaos] = useState(false);
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [simError, setSimError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [sseConnected, setSseConnected] = useState<boolean>(false);
   const [busyScenario, setBusyScenario] = useState<DemoScenarioId | "reset" | "scan" | null>(
     null
   );
@@ -146,6 +164,10 @@ export function App() {
   const firstProbeRef = useRef(true);
   const wasLiveRef = useRef(false);
   const syncGenRef = useRef(0);
+  const busyScenarioRef = useRef(busyScenario);
+  busyScenarioRef.current = busyScenario;
+  const isHitlPendingRef = useRef(isHitlActionPending);
+  isHitlPendingRef.current = isHitlActionPending;
   const isDesktopApp = Boolean(
     typeof window !== "undefined" && window.sentinelDesktop?.isDesktop
   );
@@ -202,6 +224,7 @@ export function App() {
           });
         }
         wasLiveRef.current = true;
+        setAuthRequired(false);
         fetchDeveloperDiagnostics(controlPlaneToken)
           .then((diag) => {
             if (gen === syncGenRef.current) {
@@ -214,13 +237,22 @@ export function App() {
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.startsWith("HTTP 401") || msg.startsWith("HTTP 403")) {
           setIsLive(true);
+          setAuthRequired(true);
           wasLiveRef.current = false;
+          void fetchHealthStatus().then((h) => {
+            if (h && gen === syncGenRef.current) {
+              setState((prev) => ({ ...prev, health: h }));
+            }
+          });
           setStatusBanner({
             tone: "error",
-            text: "Authentication required: enter a valid X-Control-Plane-Token to inspect live telemetry.",
+            text: msg.startsWith("HTTP 403")
+              ? "Forbidden (403): operator or approver role token required."
+              : "Authentication required (401): enter a valid X-Control-Plane-Token to inspect live telemetry.",
           });
         } else {
           setIsLive(false);
+          setAuthRequired(false);
           wasLiveRef.current = false;
           setState(createEmptyControlPlaneState());
           setDiagnostics(createEmptyDiagnosticsState());
@@ -228,8 +260,8 @@ export function App() {
           setSelectedIncidentId(null);
           if (firstProbeRef.current) {
             setStatusBanner({
-              tone: "warn",
-              text: "Control plane unreachable. Connect or start `sentinel-pcc serve -c sentinel.yaml` below.",
+              tone: "error",
+              text: "Control plane unreachable. Start the live backend (sentinel-pcc up or sentinel-pcc serve -c sentinel.yaml) and click Reconnect.",
             });
           }
         }
@@ -305,16 +337,40 @@ export function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Auto-poll loop (every 2.5s when live, every 5s probing /health when offline so starting backend auto-connects)
+  // Live SSE event stream subscription + resilient polling fallback
   useEffect(() => {
-    if (!autoPoll) return;
-    const intervalMs = isLive ? 2500 : 5000;
+    if (!isLive || !autoPoll || authRequired) {
+      setSseConnected(false);
+      return;
+    }
+    let lastSeenVersion = 0;
+    return subscribeStateEvents(
+      (eventType, payload) => {
+        if (
+          eventType === "state_update" &&
+          payload.state_version > lastSeenVersion &&
+          busyScenarioRef.current === null &&
+          !isHitlPendingRef.current
+        ) {
+          lastSeenVersion = payload.state_version;
+          void syncLiveState(false);
+        }
+      },
+      setSseConnected,
+      controlPlaneToken
+    );
+  }, [isLive, autoPoll, authRequired, controlPlaneToken, controlPlaneBaseUrl, syncLiveState]);
+
+  // Auto-poll loop (every 2.5s when live without SSE, every 10s heartbeat refresh when SSE active, 5s when offline)
+  useEffect(() => {
+    if (!autoPoll || authRequired) return;
+    const intervalMs = !isLive ? 5000 : sseConnected ? 10000 : 2500;
     const timer = window.setInterval(() => {
       if (busyScenario !== null || isHitlActionPending) return;
       void syncLiveState(false);
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [autoPoll, isLive, busyScenario, isHitlActionPending, syncLiveState]);
+  }, [autoPoll, authRequired, isLive, sseConnected, busyScenario, isHitlActionPending, syncLiveState]);
 
   const handleInstallPwa = async () => {
     if (!installPromptEvent) return;
@@ -331,6 +387,8 @@ export function App() {
   };
 
   const openSimulatorForTarget = (targetId?: string) => {
+    setSimResult(null);
+    setSimError(null);
     setSimTargetId(targetId ?? selectedServiceId ?? null);
     setSimOpen(true);
   };
@@ -363,11 +421,10 @@ export function App() {
           )}ms (status: ${inc.execution_status})`,
         });
       } catch (err) {
-        const rawMsg = err instanceof Error ? err.message : "Failed to trigger scenario";
-        const message = rawMsg.startsWith("HTTP 401")
-          ? "Unauthorized (401): enter your Operator Token in Settings & Auth."
-          : rawMsg;
-        setStatusBanner({ tone: "error", text: `Simulation failed: ${message}` });
+        setStatusBanner({
+          tone: "error",
+          text: `Simulation failed: ${formatControlPlaneError(err, "Failed to trigger scenario")}`,
+        });
       } finally {
         setBusyScenario(null);
       }
@@ -375,8 +432,8 @@ export function App() {
     }
 
     setStatusBanner({
-      tone: "warn",
-      text: "Connect to a live Sentinel-PCC backend to trigger fault simulations.",
+      tone: "error",
+      text: "Control plane is offline. Start the backend server to run scenarios against live telemetry.",
     });
     setBusyScenario(null);
   };
@@ -391,7 +448,7 @@ export function App() {
         await syncLiveState(true);
         setStatusBanner({
           tone: "success",
-          text: "Sandbox reset to healthy baseline (3/3 replicas, normal pool utilization).",
+          text: "Telemetry baseline restored and active demo incidents cleared.",
         });
       } catch (err) {
         const rawMsg = err instanceof Error ? err.message : "Reset failed";
@@ -406,8 +463,8 @@ export function App() {
     }
 
     setStatusBanner({
-      tone: "warn",
-      text: "Connect to a live Sentinel-PCC backend before resetting state.",
+      tone: "error",
+      text: "Control plane is offline. Start the backend server to reset live state.",
     });
     setBusyScenario(null);
   };
@@ -446,11 +503,10 @@ export function App() {
           });
         }
       } catch (err) {
-        const rawMsg = err instanceof Error ? err.message : "Scan failed";
-        const message = rawMsg.startsWith("HTTP 401")
-          ? "Unauthorized (401): enter your Operator Token in Settings & Auth."
-          : rawMsg;
-        setStatusBanner({ tone: "error", text: `Service scan failed: ${message}` });
+        setStatusBanner({
+          tone: "error",
+          text: `Service scan failed: ${formatControlPlaneError(err, "Scan failed")}`,
+        });
       } finally {
         setBusyScenario(null);
       }
@@ -458,13 +514,17 @@ export function App() {
     }
 
     setStatusBanner({
-      tone: "warn",
-      text: "Connect to a live Sentinel-PCC backend before scanning services.",
+      tone: "error",
+      text: "Control plane is offline. Start the backend server to scan live services.",
     });
     setBusyScenario(null);
   };
 
-  const handleApproveHitl = async (verdictId: string, operator: string) => {
+  const handleApproveHitl = async (
+    verdictId: string,
+    operator: string,
+    opts?: { mfaCode?: string; hitlToken?: string }
+  ) => {
     setIsHitlActionPending(true);
     if (isLive) {
       try {
@@ -472,7 +532,8 @@ export function App() {
           verdictId,
           operator,
           controlPlaneToken,
-          fastHold
+          fastHold,
+          opts
         );
         await syncLiveState(false);
         setSelectedIncidentId(updated.incident_id);
@@ -483,11 +544,10 @@ export function App() {
           }`,
         });
       } catch (err) {
-        const rawMsg = err instanceof Error ? err.message : "Approval failed";
-        const message = rawMsg.startsWith("HTTP 401")
-          ? "Unauthorized (401): enter your Operator Token in Settings & Auth."
-          : rawMsg;
-        setStatusBanner({ tone: "error", text: `Approval failed: ${message}` });
+        setStatusBanner({
+          tone: "error",
+          text: `Approval failed: ${formatControlPlaneError(err, "Approval failed")}`,
+        });
       } finally {
         setIsHitlActionPending(false);
       }
@@ -495,10 +555,32 @@ export function App() {
     }
 
     setStatusBanner({
-      tone: "warn",
-      text: "Connect to a live Sentinel-PCC backend to sign HITL approvals.",
+      tone: "error",
+      text: "Control plane is offline. Cannot execute HITL approval without live backend.",
     });
     setIsHitlActionPending(false);
+  };
+
+  const handleRunChaos = async (spec: ChaosExperimentSpec) => {
+    if (!isLive) return;
+    setIsRunningChaos(true);
+    try {
+      const res = await runChaosExperiment(spec, controlPlaneToken);
+      const diag = await fetchDeveloperDiagnostics(controlPlaneToken);
+      setDiagnostics(diag);
+      await syncLiveState(false);
+      setStatusBanner({
+        tone: res.aborted || res.status.includes("blocked") ? "warn" : "success",
+        text: `Chaos GameDay ${res.experiment_id} (${res.status}): ${res.summary}`,
+      });
+    } catch (err) {
+      setStatusBanner({
+        tone: "error",
+        text: `Chaos GameDay failed: ${formatControlPlaneError(err, "Chaos execution failed")}`,
+      });
+    } finally {
+      setIsRunningChaos(false);
+    }
   };
 
   const handleRejectHitl = async (
@@ -529,8 +611,8 @@ export function App() {
     }
 
     setStatusBanner({
-      tone: "warn",
-      text: "Connect to a live Sentinel-PCC backend to reject HITL actions.",
+      tone: "error",
+      text: "Control plane is offline. Cannot record HITL veto without live backend.",
     });
     setIsHitlActionPending(false);
   };
@@ -550,7 +632,7 @@ export function App() {
       return;
     }
 
-    setSimError("Connect to a live Sentinel-PCC backend before running What-If simulations.");
+    setSimError("Control plane is offline. Connect to the live backend to run TVK gate simulations.");
     setIsSimulating(false);
   };
 
@@ -632,8 +714,8 @@ export function App() {
     }
 
     setStatusBanner({
-      tone: "warn",
-      text: "Connect to a live Sentinel-PCC backend to export forensic evidence packs.",
+      tone: "error",
+      text: "Control plane is offline. Connect to the live backend to export forensic packs.",
     });
   };
 
@@ -660,8 +742,8 @@ export function App() {
     }
 
     setStatusBanner({
-      tone: "warn",
-      text: "Connect to a live Sentinel-PCC backend to export the PoEM ledger.",
+      tone: "error",
+      text: "Control plane is offline. Connect to the live backend to export the PoEM ledger.",
     });
   };
 
@@ -675,11 +757,11 @@ export function App() {
   }, [state.incidents, selectedIncidentId]);
 
   const telemetryAgeSec = useMemo(() => {
-    if (!isLive || state.telemetry.snapshot.nodes.length === 0) {
-      return 0.0;
+    if (!isLive || !state.telemetry.snapshot.captured_at) {
+      return null;
     }
     const capturedMs = Date.parse(state.telemetry.snapshot.captured_at);
-    if (Number.isNaN(capturedMs)) return 0.0;
+    if (Number.isNaN(capturedMs)) return null;
     return Math.max(0, (nowMs - capturedMs) / 1000);
   }, [isLive, nowMs, state.telemetry.snapshot.captured_at, state.telemetry.snapshot.nodes.length]);
 
@@ -743,7 +825,10 @@ export function App() {
 
       <HeaderBar
         isLive={isLive}
+        sseConnected={sseConnected}
+        authRequired={authRequired}
         health={state.health}
+        capabilities={state.capabilities}
         monitorStatus={state.monitorStatus}
         telemetryAgeSec={telemetryAgeSec}
         ledgerVerify={state.ledgerVerify}
@@ -757,10 +842,12 @@ export function App() {
         onRefreshNow={() => void syncLiveState(false)}
         onRetryLive={() => {
           firstProbeRef.current = true;
+          setAuthRequired(false);
           void syncLiveState(true);
         }}
         controlPlaneToken={controlPlaneToken}
         onChangeControlPlaneToken={(token) => {
+          setAuthRequired(false);
           setControlPlaneToken(token);
           saveControlPlaneToken(token);
         }}
@@ -872,6 +959,7 @@ export function App() {
             isLive={isLive}
             isProdMode={isProdMode}
             isPushMode={isPushMode}
+            shadowMode={state.shadowMode}
             monitorStatus={state.monitorStatus}
             busyScenario={busyScenario}
             statusBanner={statusBanner}
@@ -928,6 +1016,7 @@ export function App() {
           {showTopology && (
             <TopologyHealthPanel
               snapshot={state.telemetry.snapshot}
+              telemetryHistory={state.telemetryHistory}
               activeIncident={selectedIncident}
               selectedServiceId={selectedServiceId}
               onSelectService={setSelectedServiceId}
@@ -955,7 +1044,7 @@ export function App() {
                   <HitlProofCardPanel
                     incident={selectedIncident}
                     isActionPending={isHitlActionPending}
-                    onApprove={(verdictId, op) => void handleApproveHitl(verdictId, op)}
+                    onApprove={(verdictId, op, opts) => void handleApproveHitl(verdictId, op, opts)}
                     onReject={(verdictId, op, reason) =>
                       void handleRejectHitl(verdictId, op, reason)
                     }
@@ -979,6 +1068,7 @@ export function App() {
                 <PoemLedgerPanel
                   entries={state.ledger}
                   verifyResult={state.ledgerVerify}
+                  capabilities={state.capabilities}
                   selectedIncidentId={selectedIncident?.incident_id ?? null}
                   onExportChain={() => void handleExportLedgerChain()}
                 />
@@ -989,9 +1079,12 @@ export function App() {
           {showResilience && (
             <SloResiliencePanel
               diagnostics={diagnostics}
+              nodes={state.telemetry.snapshot.nodes}
               isLive={isLive}
               onResetBreakers={() => void handleResetBreakers()}
               isResettingBreakers={isResettingBreakers}
+              onRunChaos={(spec) => void handleRunChaos(spec)}
+              isRunningChaos={isRunningChaos}
             />
           )}
         </main>
@@ -999,7 +1092,11 @@ export function App() {
 
       <WhatIfSimulatorModal
         open={simOpen}
-        onClose={() => setSimOpen(false)}
+        onClose={() => {
+          setSimOpen(false);
+          setSimResult(null);
+          setSimError(null);
+        }}
         nodes={state.telemetry.snapshot.nodes}
         eops={state.eops}
         initialTargetId={simTargetId}
@@ -1031,7 +1128,12 @@ export function App() {
         isDesktopApp={isDesktopApp}
       />
 
-      <GuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+      <GuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        capabilities={state.capabilities}
+        monitorStatus={state.monitorStatus}
+      />
     </div>
   );
 }

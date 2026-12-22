@@ -17,6 +17,10 @@ from sentinel_pcc.contracts import (
 from sentinel_pcc.investigator.scrubber import scrub_alerts, scrub_text
 
 
+def _escape_xml_text(value: str) -> str:
+    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 class CausalSlice(BaseModel):
     """High-SNR causal context slice bounded in span/alert volume (AIOpsLab defense)."""
 
@@ -36,28 +40,31 @@ class CausalSlice(BaseModel):
         """Render a compact, PII-scrubbed prompt block for untrusted LLM analysis."""
         node_lines = [
             (
-                f"- {n.service_id} (type={n.node_type}, healthy={n.healthy_replicas}/{n.replicas}, "
+                f"- {_escape_xml_text(n.service_id)} (type={n.node_type}, healthy={n.healthy_replicas}/{n.replicas}, "
                 f"cpu={n.cpu_util:.2f}, mem={n.mem_util:.2f}, p99_ms={n.p99_latency_ms:.1f}, "
                 f"err={n.error_rate:.3f}, conns={n.active_connections}/{n.max_connections}, "
-                f"sha={n.current_git_sha})"
+                f"sha={_escape_xml_text(n.current_git_sha)})"
             )
             for n in self.top_anomalous_nodes
         ]
-        edge_lines = [f"{e.source} -> {e.target}" for e in self.edges]
+        edge_lines = [
+            f"{_escape_xml_text(e.source)} -> {_escape_xml_text(e.target)}"
+            for e in self.edges
+        ]
         span_lines = [
             (
-                f"- span_id={s.span_id} parent={s.parent_span_id or 'none'} "
-                f"service={s.service_id} ts={s.timestamp.isoformat()} "
-                f"metric={s.metric_key} value={s.metric_value:.3f} z={s.anomaly_zscore:.2f}"
+                f"- span_id={_escape_xml_text(s.span_id)} parent={_escape_xml_text(s.parent_span_id or 'none')} "
+                f"service={_escape_xml_text(s.service_id)} ts={s.timestamp.isoformat()} "
+                f"metric={_escape_xml_text(s.metric_key)} value={s.metric_value:.3f} z={s.anomaly_zscore:.2f}"
             )
             for s in self.selected_spans
         ]
-        path_lines = [" -> ".join(p) for p in self.candidate_causal_paths]
-        alert_lines = [f"  <alert>{a[:280].replace('<', '').replace('>', '')}</alert>" for a in self.scrubbed_alerts]
+        path_lines = [" -> ".join(_escape_xml_text(h) for h in p) for p in self.candidate_causal_paths]
+        alert_lines = [f"  <alert>{_escape_xml_text(a[:280])}</alert>" for a in self.scrubbed_alerts]
 
         raw_prompt = "\n".join(
             [
-                f"snapshot_id={self.snapshot_id} captured_at={self.captured_at.isoformat()} "
+                f"snapshot_id={_escape_xml_text(self.snapshot_id)} captured_at={self.captured_at.isoformat()} "
                 f"spans_kept={len(self.selected_spans)}/{self.total_spans}",
                 "NODES:",
                 *node_lines,
@@ -121,11 +128,22 @@ def _build_candidate_paths(
         return []
 
     node_ids = {n.service_id for n in snapshot.nodes}
+    directed_down: dict[str, set[str]] = {nid: set() for nid in node_ids}
+    directed_up: dict[str, set[str]] = {nid: set() for nid in node_ids}
     undirected: dict[str, set[str]] = {nid: set() for nid in node_ids}
     for edge in snapshot.edges:
         if edge.source in node_ids and edge.target in node_ids:
+            directed_down[edge.source].add(edge.target)
+            directed_up[edge.target].add(edge.source)
             undirected[edge.source].add(edge.target)
             undirected[edge.target].add(edge.source)
+
+    def _monotonic_path(start: str, goal: str) -> list[str] | None:
+        return (
+            _undirected_shortest_path(directed_down, start, goal)
+            or _undirected_shortest_path(directed_up, start, goal)
+            or _undirected_shortest_path(undirected, start, goal)
+        )
 
     spans_by_id = {s.span_id: s for s in selected_spans}
     ordered = sorted(selected_spans, key=lambda s: (utc_normalize(s.timestamp), -abs(s.anomaly_zscore), s.span_id))
@@ -169,7 +187,7 @@ def _build_candidate_paths(
             key=lambda sid: (-max_ts_by_svc[sid].timestamp(), -max_z_by_svc[sid]),
         )
         for symp_svc in symptom_candidates:
-            path = _undirected_shortest_path(undirected, root_svc, symp_svc)
+            path = _monotonic_path(root_svc, symp_svc)
             if path and path not in candidates:
                 candidates.append(path)
 
@@ -182,7 +200,7 @@ def _build_candidate_paths(
                 and sp.service_id in node_ids
                 and utc_normalize(parent.timestamp) <= utc_normalize(sp.timestamp)
             ):
-                path = _undirected_shortest_path(undirected, parent.service_id, sp.service_id)
+                path = _monotonic_path(parent.service_id, sp.service_id)
                 if path and path not in candidates:
                     candidates.append(path)
 

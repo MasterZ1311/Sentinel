@@ -18,6 +18,7 @@ param(
     [string]$PythonExe = "",
     [switch]$Sandbox,
     [switch]$NoSandbox,
+    [switch]$LiveHost,
     [switch]$BrowserOnly,
     [switch]$Headless,
     [switch]$Stop
@@ -185,12 +186,27 @@ if ([string]::IsNullOrWhiteSpace($env:SENTINEL_SANDBOX_TOKEN)) {
     $env:SENTINEL_SANDBOX_TOKEN = "dev-sandbox-token"
 }
 if ([string]::IsNullOrWhiteSpace($env:SENTINEL_LLM_PROVIDER)) {
-    $env:SENTINEL_LLM_PROVIDER = "rule_based"
+    $env:SENTINEL_LLM_PROVIDER = "deterministic"
+}
+if ($NoSandbox) {
+    $env:SENTINEL_SANDBOX_MODE = "memory"
+}
+elseif ($LiveHost) {
+    $env:SENTINEL_SANDBOX_MODE = "live"
+}
+elseif ([string]::IsNullOrWhiteSpace($env:SENTINEL_SANDBOX_MODE)) {
+    $env:SENTINEL_SANDBOX_MODE = "http"
+}
+if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
+    if (-not (Test-Path $ConfigPath)) {
+        throw "ConfigPath does not exist: $ConfigPath"
+    }
+    $env:SENTINEL_CONFIG_PATH = (Resolve-Path $ConfigPath).Path
 }
 
 $SkipSandboxTarget = $NoSandbox.IsPresent -or (-not $Sandbox.IsPresent -and -not [string]::IsNullOrWhiteSpace($ResolvedConfigPath))
 $sandboxPid = $null
-if (-not $SkipSandboxTarget) {
+if (-not $SkipSandboxTarget -and $env:SENTINEL_SANDBOX_MODE -eq "http") {
     $env:SENTINEL_SANDBOX_MODE = "http"
     $env:SENTINEL_TARGET_BASE_URL = $SandboxUrl
     if (Test-ControlPlaneHealthy -BaseUrl $SandboxUrl) {
@@ -199,13 +215,18 @@ if (-not $SkipSandboxTarget) {
     else {
         $sbOut = Join-Path $LogDir "sandbox.out.log"
         $sbErr = Join-Path $LogDir "sandbox.err.log"
-        $sbProc = Start-Process -FilePath $Py `
-            -ArgumentList @("-m", "uvicorn", "sandbox.target_app:app", "--host", $HostAddr, "--port", "$SandboxPort", "--log-level", "warning") `
-            -WorkingDirectory $RepoRoot `
-            -RedirectStandardOutput $sbOut `
-            -RedirectStandardError $sbErr `
-            -WindowStyle Hidden `
-            -PassThru
+        $sbStartArgs = @{
+            FilePath               = $Py
+            ArgumentList           = @("-m", "uvicorn", "sandbox.target_app:app", "--host", $HostAddr, "--port", "$SandboxPort", "--log-level", "warning")
+            WorkingDirectory       = $RepoRoot
+            RedirectStandardOutput = $sbOut
+            RedirectStandardError  = $sbErr
+            PassThru               = $true
+        }
+        if ($env:OS -eq "Windows_NT" -or $PSVersionTable.Platform -eq "Win32NT") {
+            $sbStartArgs.WindowStyle = "Hidden"
+        }
+        $sbProc = Start-Process @sbStartArgs
         $sandboxPid = $sbProc.Id
 
         $sbDeadline = (Get-Date).AddSeconds(35)
@@ -232,13 +253,18 @@ elseif ([string]::IsNullOrWhiteSpace($ResolvedConfigPath) -and [string]::IsNullO
 
 $cpOut = Join-Path $LogDir "controlplane.out.log"
 $cpErr = Join-Path $LogDir "controlplane.err.log"
-$cpProc = Start-Process -FilePath $Py `
-    -ArgumentList @("-m", "uvicorn", "sentinel_pcc.app:app", "--host", $HostAddr, "--port", "$Port", "--log-level", "info") `
-    -WorkingDirectory $RepoRoot `
-    -RedirectStandardOutput $cpOut `
-    -RedirectStandardError $cpErr `
-    -WindowStyle Hidden `
-    -PassThru
+$cpStartArgs = @{
+    FilePath               = $Py
+    ArgumentList           = @("-m", "uvicorn", "sentinel_pcc.app:app", "--host", $HostAddr, "--port", "$Port", "--log-level", "info")
+    WorkingDirectory       = $RepoRoot
+    RedirectStandardOutput = $cpOut
+    RedirectStandardError  = $cpErr
+    PassThru               = $true
+}
+if ($env:OS -eq "Windows_NT" -or $PSVersionTable.Platform -eq "Win32NT") {
+    $cpStartArgs.WindowStyle = "Hidden"
+}
+$cpProc = Start-Process @cpStartArgs
 
 $cpDeadline = (Get-Date).AddSeconds(45)
 $ready = $false

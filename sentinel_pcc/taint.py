@@ -231,7 +231,7 @@ def _contains_injection_marker(text: str) -> bool:
 
 
 def _contains_summary_injection(text: str) -> bool:
-    if "\x00" in text:
+    if "\x00" in text or "\n" in text or "\r" in text:
         return True
     lowered = unicodedata.normalize("NFKC", text).lower()
     return any(marker in lowered for marker in _SUMMARY_INJECTION_PATTERNS)
@@ -266,7 +266,14 @@ def validate_taint_and_inventory(
         reasons.append("taint_violation:summary_injection")
 
     for mk in bundle.cited_metric_keys:
-        if not isinstance(mk, str) or not mk.isascii() or "\x00" in mk or _contains_injection_marker(mk):
+        if (
+            not isinstance(mk, str)
+            or not mk.isascii()
+            or "\x00" in mk
+            or "\n" in mk
+            or "\r" in mk
+            or _contains_injection_marker(mk)
+        ):
             reasons.append("taint_violation:metric_key_injection")
             break
 
@@ -343,10 +350,14 @@ def verify_causal_path(
     for s in snapshot.spans:
         if s.span_id not in span_by_id:
             span_by_id[s.span_id] = s
-    valid_metrics = {s.metric_key for s in snapshot.spans}
     unique_spans = list(dict.fromkeys(bundle.cited_span_ids))
     unique_metrics = list(dict.fromkeys(bundle.cited_metric_keys))
     grounded_spans = [span_by_id[sid] for sid in unique_spans if sid in span_by_id]
+    valid_metrics = (
+        {s.metric_key for s in grounded_spans}
+        if grounded_spans
+        else {s.metric_key for s in snapshot.spans}
+    )
     grounded_metrics = [mk for mk in unique_metrics if mk in valid_metrics]
 
     total_citations = len(unique_spans) + len(unique_metrics)
@@ -398,7 +409,7 @@ def verify_causal_path(
                 reasons.append("causal_missing_anomalous_symptom_span")
 
         anom_root_times = [utc_normalize(s.timestamp) for s in anom_root_spans]
-        anom_symp_times = [utc_normalize(s.timestamp) for s in symp_spans if abs(s.anomaly_zscore) >= 2.0]
+        anom_symp_times = [utc_normalize(s.timestamp) for s in anom_symp_spans]
         eff_root = min(anom_root_times) if anom_root_times else min(utc_normalize(s.timestamp) for s in root_spans)
         eff_symp = (
             max(anom_symp_times)

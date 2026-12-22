@@ -106,25 +106,43 @@ function startDesktopRuntime() {
   function maybeSpawnLocalBackend() {
     if (process.env.SENTINEL_NO_AUTO_BACKEND === "1") return;
     const repoRoot = path.resolve(__dirname, "../..");
+    const packagedBackendRoot = path.join(process.resourcesPath || "", "backend");
+    const backendCwd = fs.existsSync(path.join(repoRoot, "sentinel_pcc"))
+      ? repoRoot
+      : fs.existsSync(path.join(packagedBackendRoot, "sentinel_pcc"))
+      ? packagedBackendRoot
+      : process.cwd();
     const pythonBin = resolvePythonBin(repoRoot, process.platform);
     const env = {
       ...process.env,
+      PYTHONPATH: process.env.PYTHONPATH
+        ? `${backendCwd}${path.delimiter}${process.env.PYTHONPATH}`
+        : backendCwd,
       SENTINEL_ENV: process.env.SENTINEL_ENV || "sandbox",
+      SENTINEL_LLM_PROVIDER: process.env.SENTINEL_LLM_PROVIDER || "deterministic",
       SENTINEL_SANDBOX_MODE: process.env.SENTINEL_SANDBOX_MODE || "memory",
       SENTINEL_LEDGER_PATH:
         process.env.SENTINEL_LEDGER_PATH || path.join(app.getPath("userData"), "poem_ledger.db"),
     };
     try {
+      const logPath = path.join(app.getPath("userData"), "backend.log");
+      const outFd = fs.openSync(logPath, "a");
       managedBackend = spawn(
         pythonBin,
         ["-m", "uvicorn", "sentinel_pcc.app:app", "--host", "127.0.0.1", "--port", "8000"],
         {
-          cwd: fs.existsSync(path.join(repoRoot, "sentinel_pcc")) ? repoRoot : process.cwd(),
+          cwd: backendCwd,
           env,
-          stdio: "ignore",
+          stdio: ["ignore", outFd, outFd],
         }
       );
-      managedBackend.on("error", () => {
+      fs.closeSync(outFd);
+      managedBackend.on("error", (err) => {
+        try {
+          fs.appendFileSync(logPath, `\n[desktop] backend spawn error: ${err.message}\n`);
+        } catch {
+          // ignore logging failure
+        }
         managedBackend = null;
       });
     } catch {
@@ -290,7 +308,7 @@ function startDesktopRuntime() {
     });
 
     mainWindow.on("close", (event) => {
-      if (!isQuitting && tray && process.platform !== "linux") {
+      if (!isQuitting && tray) {
         event.preventDefault();
         mainWindow?.hide();
       }
@@ -305,8 +323,13 @@ function startDesktopRuntime() {
 
   ipcMain.handle("sentinel:get-server-url", () => currentServerUrl);
   ipcMain.handle("sentinel:set-server-url", async (_event, nextUrl) => {
-    currentServerUrl = normalizeServerUrl(nextUrl);
-    if (mainWindow && (await probeHealth(currentServerUrl))) {
+    const candidate = normalizeServerUrl(nextUrl);
+    const healthy = await probeHealth(candidate);
+    if (!healthy) {
+      throw new Error(`Control plane unreachable at ${candidate}`);
+    }
+    currentServerUrl = candidate;
+    if (mainWindow) {
       await mainWindow.loadURL(currentServerUrl);
     }
     return currentServerUrl;

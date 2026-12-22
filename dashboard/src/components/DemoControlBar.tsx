@@ -22,6 +22,7 @@ interface DemoControlBarProps {
   isLive: boolean;
   isProdMode: boolean;
   isPushMode?: boolean;
+  shadowMode?: boolean;
   monitorStatus?: MonitorStatus;
   busyScenario: DemoScenarioId | "reset" | "scan" | null;
   statusBanner: { tone: "info" | "success" | "warn" | "error"; text: string } | null;
@@ -89,6 +90,7 @@ export function DemoControlBar({
   isLive,
   isProdMode,
   isPushMode = false,
+  shadowMode = false,
   monitorStatus,
   busyScenario,
   statusBanner,
@@ -106,7 +108,9 @@ export function DemoControlBar({
     Boolean(onOpenTokenSettings) &&
     statusBanner?.tone === "error" &&
     (statusBanner.text.includes("401") ||
+      statusBanner.text.includes("403") ||
       statusBanner.text.includes("Authentication") ||
+      statusBanner.text.includes("Forbidden") ||
       statusBanner.text.includes("X-Control-Plane-Token"));
 
   const hideSandboxSimulations = !isLive || isProdMode || isPushMode;
@@ -126,18 +130,24 @@ export function DemoControlBar({
               <h2 className="text-sm font-semibold text-white">
                 {!isLive
                   ? "Control Plane Disconnected"
-                  : isProdMode
-                  ? "Production Protection Active"
-                  : "Plug & Play Live Control Plane"}
+                  : shadowMode
+                  ? "Production Guardrail (Shadow Audit)"
+                  : monitorStatus?.running
+                  ? "Production Auto-Scan Active"
+                  : isPushMode
+                  ? "Plug & Play Live Control Plane"
+                  : "Production Mode (Manual / On-Demand Scans)"}
               </h2>
               <p className="text-xs text-[#94A3B8]">
                 {!isLive
                   ? "Connect to your local or remote Sentinel-PCC backend to scan live services and verify remediations."
-                  : isProdMode
-                  ? "Fault simulations are disabled in production. Automated scans and verified fixes remain active."
-                  : monitorStatus
-                  ? `Ingesting real service telemetry via push/OTLP (${monitorStatus.scans_completed} scans run, ${monitorStatus.autonomous_triggers} incidents).`
-                  : "Listening for real telemetry via /api/v1/telemetry/ingest/auto."}
+                  : shadowMode
+                  ? "Fault simulations are disabled in production. TVK checks & dry-runs verify proposals without mutating infrastructure."
+                  : monitorStatus?.running
+                  ? `Fault simulations are disabled in production. Automated TVK-gated scans run every ${monitorStatus.interval_sec}s (${monitorStatus.scans_completed} completed).`
+                  : isPushMode
+                  ? "Listening for real telemetry via /api/v1/telemetry/ingest/auto."
+                  : "Fault simulations are disabled in production. Background auto-polling is off; trigger TVK-gated scans on demand or via telemetry push ingest."}
               </p>
             </div>
           </div>
@@ -182,12 +192,14 @@ export function DemoControlBar({
               </div>
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-white">
-                  Actions &amp; Fault Simulator
+                  Actions &amp; Isolated Sandbox Simulator
                 </h2>
                 <p className="text-xs text-[#94A3B8]">
-                  Check live health now or test how safety gates handle simulated outages
+                  Run an immediate telemetry scan or inject scenarios into the isolated sandbox
                   {monitorStatus
-                    ? ` (${monitorStatus.scans_completed} scans run, ${monitorStatus.autonomous_triggers} auto-fixes).`
+                    ? ` (${monitorStatus.scans_completed} scans run, ${monitorStatus.autonomous_triggers} auto-fixes; ${
+                        monitorStatus.running ? `auto-scan every ${monitorStatus.interval_sec}s` : "manual scan mode"
+                      }).`
                     : "."}
                 </p>
               </div>

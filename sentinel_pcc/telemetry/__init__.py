@@ -13,11 +13,14 @@ from sentinel_pcc.telemetry.anomaly import (
     detect_anomalies,
 )
 from sentinel_pcc.telemetry.collector import SandboxTelemetrySource
+from sentinel_pcc.telemetry.live_host import LiveHostTelemetrySource, RuntimeRequestTracker
 
 __all__ = [
     "AnomalyAlert",
     "AnomalyDetector",
     "AnomalyReport",
+    "LiveHostTelemetrySource",
+    "RuntimeRequestTracker",
     "SandboxTelemetrySource",
     "detect_anomalies",
     "normalize_alertmanager_payload",

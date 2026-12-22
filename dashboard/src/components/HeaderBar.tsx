@@ -24,14 +24,22 @@ import {
   Zap,
 } from "lucide-react";
 import { normalizeControlPlaneBaseUrl } from "../api";
-import type { HealthResponse, LedgerVerifyResult, MonitorStatus } from "../types";
+import type {
+  HealthResponse,
+  LedgerVerifyResult,
+  MonitorStatus,
+  RuntimeCapabilities,
+} from "../types";
 import { safeFixed } from "../utils";
 
 interface HeaderBarProps {
   isLive: boolean;
+  sseConnected?: boolean;
+  authRequired?: boolean;
   health: HealthResponse;
+  capabilities?: RuntimeCapabilities;
   monitorStatus?: MonitorStatus;
-  telemetryAgeSec: number;
+  telemetryAgeSec: number | null;
   ledgerVerify: LedgerVerifyResult;
   ledgerCount: number;
   lastVerdictLatencyMs: number | null;
@@ -61,7 +69,10 @@ interface HeaderBarProps {
 
 export function HeaderBar({
   isLive,
+  sseConnected = false,
+  authRequired = false,
   health,
+  capabilities,
   monitorStatus,
   telemetryAgeSec,
   ledgerVerify,
@@ -91,12 +102,25 @@ export function HeaderBar({
   isDesktopApp,
 }: HeaderBarProps) {
   const [showToken, setShowToken] = useState(false);
+  const [tokenDraft, setTokenDraft] = useState(controlPlaneToken);
   const [endpointDraft, setEndpointDraft] = useState(controlPlaneBaseUrl);
   const [endpointError, setEndpointError] = useState<string | null>(null);
-  const safeAgeSec = Number.isFinite(telemetryAgeSec) ? telemetryAgeSec : 0;
-  const isStale = safeAgeSec > 10.0;
+  const safeAgeSec =
+    telemetryAgeSec !== null && Number.isFinite(telemetryAgeSec) ? telemetryAgeSec : null;
+  const isStale = safeAgeSec !== null && safeAgeSec > 10.0;
   const hasToken = controlPlaneToken.trim().length > 0;
+  const tokenDirty = tokenDraft !== controlPlaneToken;
   const hasTamperAlert = !ledgerVerify.chain_valid;
+
+  useEffect(() => {
+    setTokenDraft(controlPlaneToken);
+  }, [controlPlaneToken]);
+
+  const commitToken = () => {
+    if (tokenDraft !== controlPlaneToken) {
+      onChangeControlPlaneToken(tokenDraft);
+    }
+  };
 
   useEffect(() => {
     setEndpointDraft(controlPlaneBaseUrl);
@@ -126,7 +150,7 @@ export function HeaderBar({
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[#2A3441] bg-[#0F141A]/95 backdrop-blur">
+    <header className="pwa-titlebar-safe sticky top-0 z-30 border-b border-[#2A3441] bg-[#0F141A]/95 backdrop-blur">
       <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 sm:px-5">
         {/* Brand, Environment & Connection State */}
         <div className="flex min-w-0 items-center gap-2.5">
@@ -182,15 +206,27 @@ export function HeaderBar({
                 Shadow Audit
               </span>
             )}
-            {isLive ? (
+            {isLive && !authRequired ? (
               <span className="inline-flex items-center gap-1.5 rounded border border-[#2ECC71]/35 bg-[#2ECC71]/10 px-2 py-0.5 text-xs font-medium text-[#6EE7B7]">
                 <Wifi className="h-3 w-3 text-[#2ECC71]" aria-hidden="true" />
-                <span>Connected</span>
+                <span>{sseConnected ? "Live Stream" : "Connected"}</span>
+              </span>
+            ) : authRequired ? (
+              <span className="inline-flex items-center gap-1.5 rounded border border-[#FF9900]/45 bg-[#FF9900]/15 px-2 py-0.5 text-xs font-medium text-[#FFB84D]">
+                <KeyRound className="h-3 w-3 text-[#FF9900]" aria-hidden="true" />
+                <span>Auth Required</span>
+                <button
+                  type="button"
+                  onClick={onToggleSettings}
+                  className="ml-0.5 rounded border border-[#FF9900]/45 bg-[#FF9900]/20 px-1.5 py-0.5 text-[11px] font-semibold text-[#FFE0B2] transition-colors hover:bg-[#FF9900]/30"
+                >
+                  Enter Token
+                </button>
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded border border-[#FF9900]/40 bg-[#FF9900]/10 px-2 py-0.5 text-xs font-medium text-[#FFB84D]">
                 <WifiOff className="h-3 w-3 text-[#FF9900]" aria-hidden="true" />
-                <span>Disconnected</span>
+                <span>Offline</span>
                 <button
                   type="button"
                   onClick={onRetryLive}
@@ -329,7 +365,7 @@ export function HeaderBar({
               }`}
             >
               <Clock className={`h-3 w-3 ${isStale ? "text-[#F87171]" : "text-[#2ECC71]"}`} aria-hidden="true" />
-              Data Age: {safeFixed(safeAgeSec, 1, "0.0")}s / 10.0s limit
+              Data Age: {safeAgeSec !== null ? `${safeFixed(safeAgeSec, 1, "0.0")}s / 10.0s limit` : "-- (offline)"}
             </span>
 
             <span
@@ -349,13 +385,24 @@ export function HeaderBar({
 
             {monitorStatus && (
               <span className="inline-flex items-center gap-1.5 rounded border border-[#2A3441] bg-[#0F1B2A] px-2 py-1 font-mono text-[11px] text-[#CBD5E1]">
-                {monitorStatus.running ? `Auto-Scan every ${monitorStatus.interval_sec}s` : "Manual Scan"} | AI: {monitorStatus.llm_provider}
+                {monitorStatus.running ? `Auto-Scan every ${monitorStatus.interval_sec}s` : "Manual Scan"} |{" "}
+                {capabilities?.llm_is_live
+                  ? `AI: Live ${monitorStatus.llm_provider}`
+                  : `AI: Offline Rule Engine (${monitorStatus.llm_provider})`}
+              </span>
+            )}
+
+            {capabilities && (
+              <span className="inline-flex items-center gap-1.5 rounded border border-[#2A3441] bg-[#0F1B2A] px-2 py-1 font-mono text-[11px] text-[#CBD5E1]">
+                Target: {capabilities.sandbox_mode} | WORM:{" "}
+                {capabilities.worm_checkpoint_active ? capabilities.worm_checkpoint_mode : "local WAL only"} |{" "}
+                MFA: {capabilities.mfa_enabled ? "on" : "off"}
               </span>
             )}
 
             {lastVerdictLatencyMs !== null && Number.isFinite(lastVerdictLatencyMs) && (
               <span className="inline-flex items-center gap-1 rounded border border-[#2ECC71]/35 bg-[#2ECC71]/10 px-2 py-1 font-mono text-[11px] tabular-nums text-[#6EE7B7]">
-                Check Time: {safeFixed(lastVerdictLatencyMs, 2)}ms (&lt;50ms target)
+                TVK Check: {safeFixed(lastVerdictLatencyMs, 2)}ms (&lt;50ms budget)
               </span>
             )}
           </div>
@@ -445,7 +492,13 @@ export function HeaderBar({
               )}
             </form>
 
-            <form onSubmit={(e) => e.preventDefault()} className="inline-flex">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                commitToken();
+              }}
+              className="inline-flex"
+            >
               <div
                 role="group"
                 aria-label="Operator control plane token"
@@ -472,13 +525,22 @@ export function HeaderBar({
                 <input
                   id="cp-token-input"
                   type={showToken ? "text" : "password"}
-                  value={controlPlaneToken}
-                  onChange={(e) => onChangeControlPlaneToken(e.target.value)}
+                  value={tokenDraft}
+                  onChange={(e) => setTokenDraft(e.target.value)}
+                  onBlur={commitToken}
                   aria-label="X-Control-Plane-Token"
                   autoComplete="off"
                   placeholder={isLive ? "Operator token" : "Token (optional)"}
                   className="w-36 sm:w-44 min-w-0 rounded bg-transparent font-mono text-xs text-white placeholder:text-[#94A3B8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#539FE5]"
                 />
+                {tokenDirty && (
+                  <button
+                    type="submit"
+                    className="shrink-0 rounded bg-[#539FE5]/20 px-2 py-0.5 text-[11px] font-semibold text-[#7AB8F5] hover:bg-[#539FE5]/30"
+                  >
+                    Apply
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowToken((prev) => !prev)}
@@ -501,7 +563,7 @@ export function HeaderBar({
                       : "bg-[#232F3E] text-[#94A3B8]"
                   }`}
                 >
-                  {hasToken ? "Ready" : isLive ? "Needed" : "Optional"}
+                  {tokenDirty ? "Pending" : hasToken ? "Ready" : isLive ? "Needed" : "Optional"}
                 </span>
               </div>
             </form>

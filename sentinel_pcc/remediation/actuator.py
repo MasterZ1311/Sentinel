@@ -368,7 +368,12 @@ class SandboxRecoveryActuator:
         env_url = os.getenv("SENTINEL_TARGET_BASE_URL")
         self.target_base_url = normalize_target_base_url(target_base_url or env_url)
         self._explicit_http = http_client is not None or target_base_url is not None or bool(env_url)
-        self._sandbox_token = sandbox_token or os.getenv("SENTINEL_SANDBOX_TOKEN", DEFAULT_SANDBOX_TOKEN)
+        raw_sandbox_token = (
+            sandbox_token
+            if sandbox_token is not None
+            else os.getenv("SENTINEL_SANDBOX_TOKEN", DEFAULT_SANDBOX_TOKEN)
+        )
+        self._sandbox_token = raw_sandbox_token
         raw_hmac = hmac_secret if hmac_secret is not None else os.getenv("SENTINEL_HMAC_SECRET", DEFAULT_HMAC_SECRET)
         self._hmac_secret = validate_secret("SENTINEL_HMAC_SECRET", raw_hmac, default_value=DEFAULT_HMAC_SECRET)
         self.ledger = ledger
@@ -380,6 +385,12 @@ class SandboxRecoveryActuator:
         self.dry_run_callback = dry_run_callback
         self.rollback_callback = rollback_callback
         self._http_client = http_client
+        if self._use_http() and self._http_client is None:
+            self._sandbox_token = validate_secret(
+                "SENTINEL_SANDBOX_TOKEN",
+                raw_sandbox_token,
+                default_value=DEFAULT_SANDBOX_TOKEN,
+            )
         self._pooled_http_client: httpx.Client | None = (
             httpx.Client(base_url=self.target_base_url, timeout=5.0, trust_env=False)
             if (http_client is None and self.target_base_url is not None)

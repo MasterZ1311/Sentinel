@@ -1,6 +1,11 @@
 import { Cpu, Database, FlaskConical, GitBranch, Globe, HardDrive, Layers, Server } from "lucide-react";
 import { computeTopologyLayout } from "../topologyLayout";
-import type { IncidentRecord, ServiceNode, TelemetrySnapshot } from "../types";
+import type {
+  IncidentRecord,
+  ServiceNode,
+  TelemetryHistoryPoint,
+  TelemetrySnapshot,
+} from "../types";
 import {
   classifyNodeHealth,
   formatPct,
@@ -11,6 +16,7 @@ import {
 
 interface TopologyHealthPanelProps {
   snapshot: TelemetrySnapshot;
+  telemetryHistory?: TelemetryHistoryPoint[];
   activeIncident: IncidentRecord | null;
   selectedServiceId?: string | null;
   onSelectService?: (serviceId: string | null) => void;
@@ -69,8 +75,24 @@ function isCausalEdge(source: string, target: string, causalPath: string[]): boo
   return false;
 }
 
+function renderSparklinePoints(values: number[], maxVal: number): string {
+  if (values.length < 2) return "";
+  const w = 112;
+  const h = 24;
+  const safeMax = maxVal > 0 ? maxVal : 1;
+  return values
+    .map((val, idx) => {
+      const x = (idx / (values.length - 1)) * w;
+      const clamped = Math.max(0, Math.min(safeMax, Number.isFinite(val) ? val : 0));
+      const y = h - 2 - (clamped / safeMax) * (h - 4);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+}
+
 export function TopologyHealthPanel({
   snapshot,
+  telemetryHistory = [],
   activeIncident,
   selectedServiceId = null,
   onSelectService,
@@ -116,8 +138,8 @@ export function TopologyHealthPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#94A3B8] tabular-nums">
-          <span title={`Snapshot ID: ${snapshot.snapshot_id}`}>
-            Updated {formatUtcTime(snapshot.captured_at)} UTC
+          <span title={snapshot.snapshot_id ? `Snapshot ID: ${snapshot.snapshot_id}` : "Waiting for live telemetry"}>
+            {snapshot.captured_at ? `Updated ${formatUtcTime(snapshot.captured_at)} UTC` : "Waiting for backend"}
           </span>
           <span
             title="Power-Grid N-1 safety rule: post-fix pool load must stay at or below 75% capacity"
@@ -128,6 +150,75 @@ export function TopologyHealthPanel({
         </div>
       </div>
 
+      {/* Observed Session Telemetry Trend Strip */}
+      {telemetryHistory.length >= 2 && (
+        <div className="mb-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+          {[
+            {
+              key: "cpu",
+              label: "Avg CPU Trend",
+              stroke: "#38BDF8",
+              values: telemetryHistory.map((p) => p.avg_cpu_util * 100),
+              max: 100,
+              display: `${safeFixed(telemetryHistory[telemetryHistory.length - 1].avg_cpu_util * 100, 1)}%`,
+            },
+            {
+              key: "mem",
+              label: "Peak Mem Trend",
+              stroke: "#2ECC71",
+              values: telemetryHistory.map((p) => p.max_mem_util * 100),
+              max: 100,
+              display: `${safeFixed(telemetryHistory[telemetryHistory.length - 1].max_mem_util * 100, 1)}%`,
+            },
+            {
+              key: "p99",
+              label: "Peak p99 Latency",
+              stroke: "#FF9900",
+              values: telemetryHistory.map((p) => p.max_p99_ms),
+              max: Math.max(300, ...telemetryHistory.map((p) => p.max_p99_ms)),
+              display: `${safeFixed(telemetryHistory[telemetryHistory.length - 1].max_p99_ms, 0)}ms`,
+            },
+            {
+              key: "pool",
+              label: "Peak Pool Load",
+              stroke: "#F59E0B",
+              values: telemetryHistory.map((p) => p.max_pool_ratio * 100),
+              max: 100,
+              display: `${safeFixed(telemetryHistory[telemetryHistory.length - 1].max_pool_ratio * 100, 1)}%`,
+            },
+          ].map((metric) => (
+            <div
+              key={metric.key}
+              title={`Real observed session metrics over ${telemetryHistory.length} snapshots`}
+              className="inset-surface flex items-center justify-between gap-2 px-3 py-2"
+            >
+              <div className="min-w-0">
+                <div className="text-[11px] text-[#94A3B8]">{metric.label}</div>
+                <div className="font-mono text-xs font-semibold tabular-nums text-white">
+                  {metric.display}
+                </div>
+              </div>
+              <svg
+                width={112}
+                height={24}
+                viewBox="0 0 112 24"
+                aria-hidden="true"
+                className="shrink-0 overflow-visible"
+              >
+                <polyline
+                  fill="none"
+                  stroke={metric.stroke}
+                  strokeWidth={1.75}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points={renderSparklinePoints(metric.values, metric.max)}
+                />
+              </svg>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Directed Dependency Topology Graph */}
       {sortedNodes.length === 0 ? (
         <div className="inset-surface flex flex-col items-center justify-center gap-2 p-8 text-center">
@@ -136,8 +227,8 @@ export function TopologyHealthPanel({
             No live services in topology yet
           </div>
           <p className="max-w-md text-xs text-[#94A3B8]">
-            Connect to a running Sentinel-PCC control plane and push telemetry to{" "}
-            <code className="font-mono text-[#7AB8F5]">/api/v1/telemetry/ingest/auto</code> or configure services in{" "}
+            Start the Sentinel-PCC backend (<code className="font-mono text-slate-200">sentinel-pcc up</code>) or push telemetry to{" "}
+            <code className="font-mono text-[#7AB8F5]">/api/v1/telemetry/ingest/auto</code> using{" "}
             <code className="font-mono text-[#7AB8F5]">sentinel.yaml</code>.
           </p>
         </div>
@@ -241,8 +332,26 @@ export function TopologyHealthPanel({
               <g
                 key={node.service_id}
                 transform={`translate(${cardX}, ${cardY})`}
+                role={onSelectService ? "button" : undefined}
+                tabIndex={onSelectService ? 0 : undefined}
+                aria-pressed={onSelectService ? isSelected : undefined}
+                aria-label={`${node.service_id} (${node.healthy_replicas}/${node.replicas} healthy)`}
                 onClick={() => toggleService(node.service_id)}
-                className={onSelectService ? "cursor-pointer" : undefined}
+                onKeyDown={
+                  onSelectService
+                    ? (e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          toggleService(node.service_id);
+                        }
+                      }
+                    : undefined
+                }
+                className={
+                  onSelectService
+                    ? "cursor-pointer focus:outline-none focus-visible:opacity-95"
+                    : undefined
+                }
               >
                 <title>{node.service_id}</title>
                 <rect
@@ -342,7 +451,20 @@ export function TopologyHealthPanel({
           return (
             <div
               key={node.service_id}
+              role={onSelectService ? "button" : undefined}
+              tabIndex={onSelectService ? 0 : undefined}
+              aria-pressed={onSelectService ? isSelected : undefined}
               onClick={() => toggleService(node.service_id)}
+              onKeyDown={
+                onSelectService
+                  ? (e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        toggleService(node.service_id);
+                      }
+                    }
+                  : undefined
+              }
               className={`flex flex-col rounded-md border bg-[#0F1B2A] p-3.5 transition-colors duration-150 ${
                 onSelectService ? "cursor-pointer" : ""
               } ${isSelected ? "border-[#539FE5] ring-1 ring-[#539FE5]/40" : styles.border}`}
@@ -515,7 +637,7 @@ export function TopologyHealthPanel({
                       e.stopPropagation();
                       onSimulateService(node.service_id);
                     }}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-[#7AB8F5] hover:bg-[#161E2D] hover:text-white"
+                    className="inline-flex min-h-[44px] sm:min-h-[28px] items-center gap-1 rounded px-2 py-1 font-medium text-[#7AB8F5] hover:bg-[#161E2D] hover:text-white"
                   >
                     <FlaskConical className="h-3 w-3" aria-hidden="true" />
                     <span>What-If</span>

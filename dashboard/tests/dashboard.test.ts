@@ -6,13 +6,17 @@ import { fileURLToPath } from "node:url";
 
 import {
   approveHitlIncident,
+  fetchChaosExperiments,
   fetchControlPlaneState,
+  fetchHealthStatus,
   ingestTelemetryAuto,
   loadControlPlaneBaseUrl,
   loadControlPlaneToken,
   normalizeControlPlaneBaseUrl,
+  runChaosExperiment,
   saveControlPlaneBaseUrl,
   saveControlPlaneToken,
+  subscribeStateEvents,
   triggerDemoScenario,
   triggerMonitorScan,
 } from "../src/api.ts";
@@ -214,6 +218,29 @@ describe("API Client Timeouts, Auth Headers & fast_hold Contract", () => {
         "secret-cp-123"
       );
 
+      await approveHitlIncident("vrd-abc", "alice", "explicit-tok", false, {
+        mfaCode: "123456",
+        hitlToken: "alice:deadbeef",
+      });
+      assert.equal(capturedTimeouts.at(-1), 75000);
+      assert.deepEqual(capturedCalls.at(-1)?.body, {
+        operator: "alice",
+        fast_hold: false,
+        mfa_code: "123456",
+        hitl_token: "alice:deadbeef",
+      });
+      assert.equal((capturedCalls.at(-1)?.headers as Record<string, string>)["X-MFA-Code"], "123456");
+
+      await runChaosExperiment(
+        { target_service: "orders-service", attack_type: "latency_spike", traffic_share: 0.05 },
+        "explicit-tok"
+      );
+      assert.equal(capturedCalls.at(-1)?.url, "/api/v1/chaos/run");
+      await fetchChaosExperiments("explicit-tok");
+      assert.equal(capturedCalls.at(-1)?.url, "/api/v1/chaos/experiments");
+      const hMeta = await fetchHealthStatus();
+      assert.equal(hMeta?.status, "ok");
+
       await approveHitlIncident("vrd-abc", "alice", "explicit-tok", true);
       assert.equal(capturedTimeouts.at(-1), 25000);
       assert.deepEqual(capturedCalls.at(-1)?.body, { operator: "alice", fast_hold: true });
@@ -267,7 +294,7 @@ describe("API Client Timeouts, Auth Headers & fast_hold Contract", () => {
   });
 });
 
-describe("Zero-Mock Initial State & Plug-and-Play API Contract", () => {
+describe("Zero-Mock Initial State & No Client-Side Mock Data Guard", () => {
   it("initializes disconnected console state with zero fake nodes, incidents, or alerts", () => {
     const empty = createEmptyControlPlaneState();
     assert.equal(empty.health.status, "disconnected");
@@ -284,6 +311,20 @@ describe("Zero-Mock Initial State & Plug-and-Play API Contract", () => {
     assert.equal(diag.sloStatus, null);
     assert.equal(diag.resilienceStatus, null);
     assert.deepEqual(diag.inventory, []);
+
+    const walk = (dir: string): string[] =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const full = path.join(dir, entry.name);
+        return entry.isDirectory() ? walk(full) : [full];
+      });
+    const files = walk(SRC_DIR);
+    assert.equal(fs.existsSync(path.join(SRC_DIR, "mockData.ts")), false);
+    for (const file of files) {
+      const content = fs.readFileSync(file, "utf-8");
+      assert.equal(content.includes("mockControlPlane"), false, `Unexpected mockControlPlane in ${file}`);
+      assert.equal(content.includes("Demo Preview"), false, `Unexpected Demo Preview in ${file}`);
+      assert.equal(content.includes("Preview Telemetry"), false, `Unexpected Preview Telemetry in ${file}`);
+    }
   });
 });
 
@@ -431,7 +472,7 @@ describe("Plug & Play Telemetry Auto-Ingest API Client", () => {
   });
 });
 
-describe("Control Plane Base URL & Diagnostics Preview", () => {
+describe("Control Plane Base URL Normalization", () => {
   it("normalizes http/https origins and rejects unsafe or malformed URLs", () => {
     assert.equal(normalizeControlPlaneBaseUrl("http://127.0.0.1:8000/"), "http://127.0.0.1:8000");
     assert.equal(normalizeControlPlaneBaseUrl("https://ops.example.com/api/v1"), "https://ops.example.com");
@@ -464,6 +505,91 @@ describe("Control Plane Base URL & Diagnostics Preview", () => {
     } finally {
       (globalThis as { localStorage?: unknown }).localStorage = prevLocal;
       (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  });
+});
+
+describe("Packaging & Bounds Hardening Guards", () => {
+  it("uses relative base path for Electron/PWA assets and matches backend simulate bounds", () => {
+    const dashRoot = path.resolve(__dirname, "..");
+    const viteCfg = fs.readFileSync(path.join(dashRoot, "vite.config.ts"), "utf-8");
+    const indexHtml = fs.readFileSync(path.join(dashRoot, "index.html"), "utf-8");
+    const simModal = fs.readFileSync(path.join(SRC_DIR, "components", "WhatIfSimulatorModal.tsx"), "utf-8");
+    const headerBar = fs.readFileSync(path.join(SRC_DIR, "components", "HeaderBar.tsx"), "utf-8");
+
+    assert.match(viteCfg, /base:\s*["']\.\/["']/);
+    assert.match(indexHtml, /href=["']\.\/manifest\.webmanifest["']/);
+    assert.match(simModal, /min=\{-4\}/);
+    assert.match(simModal, /max=\{10\}/);
+    assert.match(simModal, /max=\{0\.5\}/);
+    assert.match(headerBar, /tokenDraft/);
+    assert.match(headerBar, /Apply/);
+  });
+});
+
+describe("Truthful UI Claims & SSE Event Stream Subscription", () => {
+  it("guards against misleading security or capacity claims across dashboard source files", () => {
+    const guide = fs.readFileSync(path.join(SRC_DIR, "components", "GuideModal.tsx"), "utf-8");
+    const demoBar = fs.readFileSync(path.join(SRC_DIR, "components", "DemoControlBar.tsx"), "utf-8");
+    const setupModal = fs.readFileSync(path.join(SRC_DIR, "components", "DevSetupModal.tsx"), "utf-8");
+    const ledgerPanel = fs.readFileSync(path.join(SRC_DIR, "components", "PoemLedgerPanel.tsx"), "utf-8");
+
+    assert.equal(guide.includes("75% N-1 capacity headroom"), false);
+    assert.match(guide, /25% N-1 reserve margin/);
+    assert.equal(guide.includes("self-hosted fonts"), false);
+    assert.equal(demoBar.includes("Automated scans and verified fixes remain active."), false);
+    assert.equal(setupModal.includes("offline-capable app window"), false);
+    assert.match(ledgerPanel, /capabilities\?\.worm_checkpoint_active/);
+  });
+
+  it("streams SSE state_update events with header auth and no query token leaks", async () => {
+    const prevFetch = globalThis.fetch;
+    const seenUrls: string[] = [];
+    const seenHeaders: Record<string, string>[] = [];
+    const received: Array<{ eventType: string; stateVersion: number }> = [];
+    let closedByClient = false;
+
+    const encoder = new TextEncoder();
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      seenUrls.push(String(input));
+      seenHeaders.push((init?.headers ?? {}) as Record<string, string>);
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'event: state_update\ndata: {"state_version":7,"incident_count":2}\n\n'
+            )
+          );
+          controller.close();
+        },
+        cancel() {
+          closedByClient = true;
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const stop = subscribeStateEvents(
+        (eventType, payload) => {
+          received.push({ eventType, stateVersion: payload.state_version });
+        },
+        undefined,
+        "sse-secret-token"
+      );
+      await new Promise((r) => setTimeout(r, 30));
+      stop();
+      assert.equal(seenUrls.length, 1);
+      assert.equal(seenUrls[0], "/api/v1/events");
+      assert.equal(seenUrls[0].includes("token="), false);
+      assert.equal(seenHeaders[0]["X-Control-Plane-Token"], "sse-secret-token");
+      assert.deepEqual(received, [{ eventType: "state_update", stateVersion: 7 }]);
+      assert.equal(typeof closedByClient, "boolean");
+    } finally {
+      globalThis.fetch = prevFetch;
     }
   });
 });

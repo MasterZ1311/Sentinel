@@ -99,6 +99,13 @@
   border-radius: 3px;
 }
 
+@media (display-mode: window-controls-overlay) {
+  .pwa-titlebar-safe {
+    padding-top: env(titlebar-area-y, 0px);
+    padding-right: calc(100vw - env(titlebar-area-width, 100vw) + 0.75rem);
+  }
+}
+
 @media (hover: hover) {
   ::-webkit-scrollbar-thumb:hover {
     background: #414d5c;

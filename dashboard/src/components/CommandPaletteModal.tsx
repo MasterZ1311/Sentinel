@@ -14,6 +14,7 @@ import {
   Terminal,
   Zap,
 } from "lucide-react";
+import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
 import type { ConsoleSection } from "./ConsoleSidebar";
 import type { IncidentRecord, ServiceNode } from "../types";
 
@@ -57,7 +58,9 @@ export function CommandPaletteModal({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  useDialogFocusTrap(open, dialogRef, onClose, inputRef);
 
   useEffect(() => {
     if (!open) return;
@@ -269,7 +272,10 @@ export function CommandPaletteModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-xl overflow-hidden rounded-lg border border-[#2A3441] bg-[#161E2D] shadow-2xl">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-xl overflow-hidden rounded-lg border border-[#2A3441] bg-[#161E2D] shadow-2xl"
+      >
         <div className="flex items-center gap-2.5 border-b border-[#2A3441] bg-[#0F141A] px-3.5 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-[#94A3B8]" aria-hidden="true" />
           <input
