@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en" data-composition-id="scene-2-verify" data-composition-duration="6.4">
+  <body>
+    <template>
+      <style>
+        #root {
+          position: absolute;
+          inset: 0;
+          font-family: Inter, system-ui, sans-serif;
+          color: #F2F3F3;
+        }
+        .s2-safe {
+          position: absolute;
+          left: 112px;
+          top: 66px;
+          width: 1696px;
+          height: 948px;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+        }
+        .s2-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 24px;
+        }
+        .s2-kicker {
+          font-family: "JetBrains Mono", monospace;
+          font-size: 28px;
+          font-weight: 700;
+          color: #539FE5;
+          letter-spacing: 0.04em;
+        }
+        .s2-title {
+          margin-top: 8px;
+          font-size: 56px;
+          font-weight: 900;
+          letter-spacing: -0.03em;
+          color: #FFFFFF;
+        }
+        .s2-scrub-chip {
+          font-family: "JetBrains Mono", monospace;
+          font-size: 28px;
+          font-weight: 700;
+          padding: 14px 22px;
+          border-radius: 12px;
+          border: 2px solid #539FE5;
+          background: #10253E;
+          color: #93C5FD;
+        }
+        .s2-gates {
+          display: flex;
+          flex-direction: column;
+          gap: 22px;
+        }
+        .s2-gate {
+          background: #161E2D;
+          border: 2px solid #2A3441;
+          border-left: 8px solid #2ECC71;
+          border-radius: 16px;
+          padding: 24px 32px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 24px;
+          opacity: 0;
+        }
+        .s2-gate-block {
+          border-left-color: #D91515;
+          background: #23141D;
+        }
+        .s2-gate-name {
+          font-size: 32px;
+          font-weight: 800;
+          color: #FFFFFF;
+        }
+        .s2-gate-detail {
+          margin-top: 6px;
+          font-family: "JetBrains Mono", monospace;
+          font-size: 29px;
+          font-weight: 600;
+          color: #CBD5E1;
+        }
+        .s2-badge-pass {
+          flex: none;
+          font-family: "JetBrains Mono", monospace;
+          font-size: 28px;
+          font-weight: 800;
+          padding: 10px 22px;
+          border-radius: 10px;
+          background: #0D261D;
+          border: 2px solid #2ECC71;
+          color: #6EE7B7;
+        }
+        .s2-badge-block {
+          flex: none;
+          font-family: "JetBrains Mono", monospace;
+          font-size: 28px;
+          font-weight: 800;
+          padding: 10px 22px;
+          border-radius: 10px;
+          background: #3B1218;
+          border: 2px solid #D91515;
+          color: #FCA5A5;
+        }
+        .s2-verdict-bar {
+          background: #0D261D;
+          border: 3px solid #2ECC71;
+          border-radius: 18px;
+          padding: 24px 34px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          opacity: 0;
+        }
+        .s2-verdict-main {
+          font-family: "JetBrains Mono", monospace;
+          font-size: 38px;
+          font-weight: 900;
+          color: #6EE7B7;
+        }
+        .s2-verdict-meta {
+          font-family: "JetBrains Mono", monospace;
+          font-size: 30px;
+          font-weight: 700;
+          color: #F2F3F3;
+        }
+      </style>
+
+      <div id="root" data-composition-id="scene-2-verify" data-duration="6.4">
+        <div class="s2-safe">
+          <div id="s2-head" class="s2-header">
+            <div>
+              <div class="s2-kicker">LAYER 0 · ZERO-LLM TRUSTED VERIFICATION KERNEL</div>
+              <div class="s2-title">AI proposes. Zero-LLM math verifies.</div>
+            </div>
+            <div class="s2-scrub-chip">PII Scrubbed: [REDACTED_IP]</div>
+          </div>
+
+          <div class="s2-gates">
+            <div id="s2-gate-1" class="s2-gate">
+              <div>
+                <div class="s2-gate-name">1. Causal Reachability &amp; HMAC Taint Gate</div>
+                <div class="s2-gate-detail">orders-service -&gt; api-gateway · CI SHA a1b2c3d4 verified</div>
+              </div>
+              <div class="s2-badge-pass">GROUNDED 1.00</div>
+            </div>
+
+            <div id="s2-gate-2" class="s2-gate">
+              <div>
+                <div class="s2-gate-name">2. Power-Grid N-1 Contingency Solver</div>
+                <div class="s2-gate-detail">Headroom +44.0% · DB Pool 39% (Safe Limit &lt;= 75%)</div>
+              </div>
+              <div class="s2-badge-pass">N-1 PASS</div>
+            </div>
+
+            <div id="s2-gate-3" class="s2-gate s2-gate-block">
+              <div>
+                <div class="s2-gate-name">3. Cascade &amp; Injection Airlock</div>
+                <div class="s2-gate-detail">Blocks REJECTED_N1 trap (1.34x pool) &amp; prompt attacks</div>
+              </div>
+              <div class="s2-badge-block">0.0% ASR (0/35)</div>
+            </div>
+          </div>
+
+          <div id="s2-verdict" class="s2-verdict-bar">
+            <div class="s2-verdict-main">APPROVED_AUTO · EOP-OOM-CLAMP</div>
+            <div class="s2-verdict-meta">0.32ms TVK · Eval 1.00</div>
+          </div>
+        </div>
+      </div>
+
+      <script>
+        (function () {
+          "use strict";
+          var ENV = [{"t":0.0,"rms":0.336,"bass":0.199,"treble":0.023},{"t":0.25,"rms":0.239,"bass":0.046,"treble":0.062},{"t":0.5,"rms":0.073,"bass":0.027,"treble":0.058},{"t":0.75,"rms":0.036,"bass":0.008,"treble":0.007},{"t":1.0,"rms":0.232,"bass":0.039,"treble":0.27},{"t":1.25,"rms":0.244,"bass":0.02,"treble":0.019},{"t":1.5,"rms":0.311,"bass":0.029,"treble":0.071},{"t":1.75,"rms":0.236,"bass":0.01,"treble":0.044},{"t":2.0,"rms":0.199,"bass":0.001,"treble":0.008},{"t":2.25,"rms":0.18,"bass":0.013,"treble":0.005},{"t":2.5,"rms":0.219,"bass":0.008,"treble":0.009},{"t":2.75,"rms":0.353,"bass":0.012,"treble":0.287},{"t":3.0,"rms":0.369,"bass":0.127,"treble":0.04},{"t":3.25,"rms":0.123,"bass":0.007,"treble":0.013},{"t":3.5,"rms":0.207,"bass":0.01,"treble":0.007},{"t":3.75,"rms":0.246,"bass":0.001,"treble":0.002},{"t":4.0,"rms":0.228,"bass":0.002,"treble":0.011},{"t":4.25,"rms":0.128,"bass":0.001,"treble":0.011},{"t":4.5,"rms":0.349,"bass":0.191,"treble":0.034},{"t":4.75,"rms":0.08,"bass":0.023,"treble":0.032},{"t":5.0,"rms":0.292,"bass":0.013,"treble":0.071},{"t":5.25,"rms":0.109,"bass":0.086,"treble":0.005},{"t":5.5,"rms":0.057,"bass":0.026,"treble":0.02},{"t":5.75,"rms":0.109,"bass":0.021,"treble":0.058},{"t":6.0,"rms":0.348,"bass":0.015,"treble":0.307},{"t":6.25,"rms":0.242,"bass":0.017,"treble":0.035},{"t":6.5,"rms":0.096,"bass":0.004,"treble":0.019},{"t":6.75,"rms":0.228,"bass":0.011,"treble":0.004},{"t":7.0,"rms":0.183,"bass":0.004,"treble":0.005},{"t":7.25,"rms":0.067,"bass":0.001,"treble":0.009},{"t":7.5,"rms":0.325,"bass":0.093,"treble":0.31},{"t":7.75,"rms":0.037,"bass":0.005,"treble":0.013},{"t":8.0,"rms":0.065,"bass":0.01,"treble":0.019},{"t":8.25,"rms":0.221,"bass":0.002,"treble":0.062},{"t":8.5,"rms":0.259,"bass":0.002,"treble":0.021},{"t":8.75,"rms":0.736,"bass":0.478,"treble":0.12},{"t":9.0,"rms":0.307,"bass":0.249,"treble":0.031},{"t":9.25,"rms":0.659,"bass":0.476,"treble":0.364},{"t":9.5,"rms":0.231,"bass":0.238,"treble":0.017},{"t":9.75,"rms":0.296,"bass":0.221,"treble":0.293},{"t":10.0,"rms":0.385,"bass":0.275,"treble":0.02},{"t":10.25,"rms":0.311,"bass":0.224,"treble":0.013},{"t":10.5,"rms":0.274,"bass":0.176,"treble":0.021},{"t":10.75,"rms":0.387,"bass":0.224,"treble":0.034},{"t":11.0,"rms":0.305,"bass":0.25,"treble":0.046},{"t":11.25,"rms":0.255,"bass":0.174,"treble":0.02},{"t":11.5,"rms":0.559,"bass":0.411,"treble":0.177},{"t":11.75,"rms":0.459,"bass":0.206,"treble":0.062},{"t":12.0,"rms":0.672,"bass":0.489,"treble":0.129},{"t":12.25,"rms":0.274,"bass":0.203,"treble":0.026},{"t":12.5,"rms":0.292,"bass":0.179,"treble":0.105},{"t":12.75,"rms":0.301,"bass":0.166,"treble":0.018},{"t":13.0,"rms":0.275,"bass":0.187,"treble":0.026},{"t":13.25,"rms":0.355,"bass":0.206,"treble":0.021},{"t":13.5,"rms":0.33,"bass":0.276,"treble":0.063},{"t":13.75,"rms":0.309,"bass":0.24,"treble":0.07},{"t":14.0,"rms":0.233,"bass":0.233,"treble":0.028},{"t":14.25,"rms":0.338,"bass":0.259,"treble":0.03},{"t":14.5,"rms":0.219,"bass":0.215,"treble":0.04},{"t":14.75,"rms":0.623,"bass":0.399,"treble":0.248},{"t":15.0,"rms":0.327,"bass":0.118,"treble":0.085},{"t":15.25,"rms":0.668,"bass":0.415,"treble":0.265},{"t":15.5,"rms":0.316,"bass":0.195,"treble":0.054},{"t":15.75,"rms":0.272,"bass":0.17,"treble":0.041},{"t":16.0,"rms":0.238,"bass":0.179,"treble":0.073},{"t":16.25,"rms":0.362,"bass":0.194,"treble":0.115},{"t":16.5,"rms":0.374,"bass":0.174,"treble":0.141},{"t":16.75,"rms":0.259,"bass":0.196,"treble":0.156},{"t":17.0,"rms":0.463,"bass":0.268,"treble":0.18},{"t":17.25,"rms":0.266,"bass":0.009,"treble":0.036},{"t":17.5,"rms":0.725,"bass":0.545,"treble":0.246},{"t":17.75,"rms":0.176,"bass":0.051,"treble":0.135},{"t":18.0,"rms":0.776,"bass":0.566,"treble":0.433},{"t":18.25,"rms":0.178,"bass":0.028,"treble":0.12},{"t":18.5,"rms":0.28,"bass":0.016,"treble":0.09},{"t":18.75,"rms":0.246,"bass":0.01,"treble":0.05},{"t":19.0,"rms":0.418,"bass":0.287,"treble":0.225},{"t":19.25,"rms":0.316,"bass":0.251,"treble":0.09},{"t":19.5,"rms":0.428,"bass":0.286,"treble":0.326},{"t":19.75,"rms":0.364,"bass":0.247,"treble":0.082},{"t":20.0,"rms":0.208,"bass":0.026,"treble":0.027},{"t":20.25,"rms":0.381,"bass":0.193,"treble":0.161},{"t":20.5,"rms":0.547,"bass":0.413,"treble":0.073},{"t":20.75,"rms":0.76,"bass":0.615,"treble":0.239},{"t":21.0,"rms":0.569,"bass":0.323,"treble":0.153}];
+          var tl = gsap.timeline({ paused: true });
+
+          // Crisp instant-ready arrival on cut with slight settle (no blank opacity:0 seam!)
+          tl.fromTo(".s2-safe", { opacity: 1, scale: 1.015, filter: "blur(6px)" }, { opacity: 1, scale: 1.0, filter: "blur(0px)", duration: 0.16, ease: "power3.out" }, 0);
+
+          // Beat-aligned staggered gate reveals (local 0.45s / abs 4.85s, local 1.45s / abs 5.85s, local 2.45s / abs 6.85s)
+          tl.fromTo("#s2-gate-1", { opacity: 0, x: -36 }, { opacity: 1, x: 0, duration: 0.30, ease: "power4.out" }, 0.45);
+          tl.fromTo("#s2-gate-2", { opacity: 0, x: -36 }, { opacity: 1, x: 0, duration: 0.30, ease: "power4.out" }, 1.45);
+          tl.fromTo("#s2-gate-3", { opacity: 0, x: -36 }, { opacity: 1, x: 0, duration: 0.30, ease: "power4.out" }, 2.45);
+
+          // Verdict banner beat-locked to strong cue 8.74s (local 4.34s) -> holds ~2.06s completely readable!
+          tl.fromTo("#s2-verdict", { opacity: 0, y: 20, scale: 0.98 }, { opacity: 1, y: 0, scale: 1, duration: 0.30, ease: "power4.out" }, 4.34); // beat-locked: 8.74s
+
+          for (var i = 0; i < ENV.length; i++) {
+            var pt = ENV[i];
+            if (pt.t < 8.8 || pt.t > 10.65) continue;
+            var spread = Math.round(16 + pt.bass * 28);
+            var alpha = (0.18 + pt.rms * 0.24).toFixed(2);
+            tl.to("#s2-verdict", { boxShadow: "0 0 " + spread + "px rgba(46, 204, 113, " + alpha + ")", duration: 0.24 }, pt.t - 4.4);
+          }
+
+          tl.seek(0);
+          window.__timelines = window.__timelines || {};
+          window.__timelines["scene-2-verify"] = tl;
+        })();
+      </script>
+    </template>
+  </body>
+</html>

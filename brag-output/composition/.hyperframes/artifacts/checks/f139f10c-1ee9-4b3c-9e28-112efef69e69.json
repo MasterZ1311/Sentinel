@@ -1,0 +1,163 @@
+{
+  "ok": true,
+  "strict": false,
+  "browserSkipped": false,
+  "lint": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 2,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "gsap_repeated_fromto_without_baseline",
+        "severity": "warning",
+        "message": "2 tl.fromTo() calls target \".s2-safe\" with no stable baseline. The last-authored fromTo \"from\" values become the element's resting state for any seek before the first tween actually runs, because GSAP applies fromTo from-values at authoring time (immediateRender), not at tween position.",
+        "selector": ".s2-safe",
+        "dataAttributes": {},
+        "sourceFile": "E:\\Project Sentinel\\brag-output\\composition\\compositions\\scene-2-verify.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add `immediateRender: false` to every fromTo except the earliest-positioned one (at 0s), so pre-first-tween seeks keep its \"from\" values. A hiding `tl.set(..., 0)` baseline trips gsap_timeline_set_initial_hide, and a `gsap.set` authored before the fromTo calls is overwritten by them."
+      },
+      {
+        "code": "gsap_repeated_fromto_without_baseline",
+        "severity": "warning",
+        "message": "2 tl.fromTo() calls target \".s3-safe\" with no stable baseline. The last-authored fromTo \"from\" values become the element's resting state for any seek before the first tween actually runs, because GSAP applies fromTo from-values at authoring time (immediateRender), not at tween position.",
+        "selector": ".s3-safe",
+        "dataAttributes": {},
+        "sourceFile": "E:\\Project Sentinel\\brag-output\\composition\\compositions\\scene-3-recover.html",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "time": 0,
+        "fixHint": "Add `immediateRender: false` to every fromTo except the earliest-positioned one (at 0s), so pre-first-tween seeks keep its \"from\" values. A hiding `tl.set(..., 0)` baseline trips gsap_timeline_set_initial_hide, and a `gsap.set` authored before the fromTo calls is overwritten by them."
+      }
+    ],
+    "filesScanned": 5
+  },
+  "runtime": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "layout": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "duration": 21,
+    "samples": [
+      1.167,
+      3.5,
+      5.833,
+      8.167,
+      10.5,
+      12.833,
+      15.167,
+      17.5,
+      19.833
+    ],
+    "transitionSamples": [],
+    "transitionSamplesDropped": 0,
+    "tolerance": 2,
+    "totalIssueCount": 0,
+    "truncated": false
+  },
+  "motion": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": true,
+    "specPath": "E:\\Project Sentinel\\brag-output\\composition\\index.motion.json",
+    "samples": 300
+  },
+  "contrast": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": [],
+    "enabled": true,
+    "samples": [
+      1.167,
+      5.833,
+      10.5,
+      15.167,
+      19.833
+    ],
+    "checked": 55,
+    "passed": 55
+  },
+  "craft": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 1,
+    "infoCount": 0,
+    "findings": [
+      {
+        "code": "line_unread",
+        "severity": "warning",
+        "message": "The film's last line \"[SMOKE_DEMO_PASS] Scenarios 1-5 in 5.30s · 132/132 Tests ...\" (14 words) is on screen 3.04 s (±0.01 s), under the 3.53 s a closing line needs: hold it about 0.5 s + 0.3 s a word and at least 2 s before the film ends; see references/motion.md.",
+        "text": "[SMOKE_DEMO_PASS] Scenarios 1-5 in 5.30s · 132/132 Tests · Chain Verified",
+        "selector": "div.s4-pass",
+        "dataAttributes": {},
+        "sourceFile": "compositions/scene-4-outro.html",
+        "bbox": {
+          "x": 356,
+          "y": 637.19,
+          "width": 1113.61,
+          "height": 78
+        },
+        "time": 17.969,
+        "words": 14,
+        "seconds": 3.035,
+        "floorSeconds": 3.525
+      }
+    ],
+    "enabled": true,
+    "step": 0.125,
+    "samples": 168
+  },
+  "audio": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "findings": []
+  },
+  "hdr": {
+    "autoPromotion": null,
+    "inspection": "available"
+  },
+  "snapshots": {
+    "enabled": true,
+    "files": [
+      ".hyperframes\\artifacts\\snapshots\\3e591661-7a69-412b-be7e-a3a3b3123401\\frame-00-at-1.2s.png",
+      ".hyperframes\\artifacts\\snapshots\\3e591661-7a69-412b-be7e-a3a3b3123401\\frame-01-at-5.8s.png",
+      ".hyperframes\\artifacts\\snapshots\\3e591661-7a69-412b-be7e-a3a3b3123401\\frame-02-at-10.5s.png",
+      ".hyperframes\\artifacts\\snapshots\\3e591661-7a69-412b-be7e-a3a3b3123401\\frame-03-at-15.2s.png",
+      ".hyperframes\\artifacts\\snapshots\\3e591661-7a69-412b-be7e-a3a3b3123401\\frame-04-at-19.8s.png"
+    ],
+    "times": [
+      1.167,
+      5.833,
+      10.5,
+      15.167,
+      19.833
+    ],
+    "findingFiles": []
+  }
+}

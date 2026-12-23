@@ -1,0 +1,1 @@
+Introducing Sentinel-PCC: an out-of-band, zero-LLM safety airlock for autonomous operations. When orders-service hits 91% RAM and spikes checkout latency to 295ms, AI diagnoses the trace—then five deterministic gates verify N-1 headroom, block cascade traps and prompt attacks, run EOP-OOM-CLAMP, and prove recovery in a signed PoEM ledger.

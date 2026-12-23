@@ -1,0 +1,1017 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Sentinel-PCC — TRIVORA 2026 Pitch Deck (Team Zeus)</title>
+<style>
+  :root {
+    --bg: #090D16;
+    --card: #111827;
+    --card2: #0F172A;
+    --border: #1F2937;
+    --border-hi: #334155;
+    --emerald: #10B981;
+    --emerald-bg: rgba(16, 185, 129, 0.14);
+    --red: #EF4444;
+    --red-bg: rgba(239, 68, 68, 0.14);
+    --amber: #F59E0B;
+    --cyan: #38BDF8;
+    --text: #F9FAFB;
+    --muted: #9CA3AF;
+    --mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+    --sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #05070B;
+    color: var(--text);
+    font-family: var(--sans);
+    height: 100%;
+  }
+
+  /* Interactive Chrome Controls (Screen Only) */
+  .topbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 44px;
+    background: rgba(9, 13, 22, 0.94);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    z-index: 100;
+    font-size: 13px;
+  }
+  .topbar-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .btn {
+    background: var(--card);
+    border: 1px solid var(--border-hi);
+    color: var(--text);
+    padding: 5px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .btn:hover { border-color: var(--emerald); color: var(--emerald); }
+  .btn.active { background: var(--emerald-bg); border-color: var(--emerald); color: var(--emerald); }
+
+  .stage {
+    padding-top: 56px;
+    padding-bottom: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+  }
+
+  .slide {
+    width: 1280px;
+    height: 720px;
+    background: radial-gradient(circle at 85% 15%, rgba(16, 185, 129, 0.08), transparent 45%),
+                radial-gradient(circle at 10% 90%, rgba(239, 68, 68, 0.06), transparent 40%),
+                var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 46px 56px 38px 56px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  }
+  .stage.present-mode .slide {
+    display: none;
+  }
+  .stage.present-mode .slide.current {
+    display: flex;
+  }
+  .stage.sprint-only .slide[data-sprint="false"] {
+    display: none !important;
+  }
+
+  .slide-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+  .kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--emerald);
+  }
+  .kicker-red { color: var(--red); }
+  .kicker-cyan { color: var(--cyan); }
+  .slide-badge {
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border-hi);
+    color: var(--muted);
+  }
+
+  h1.hero-title {
+    margin: 6px 0 12px 0;
+    font-size: 50px;
+    line-height: 1.08;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+  h2.slide-title {
+    margin: 0 0 18px 0;
+    font-size: 34px;
+    line-height: 1.15;
+    font-weight: 800;
+    letter-spacing: -0.015em;
+  }
+  .accent-em { color: var(--emerald); }
+  .accent-red { color: var(--red); }
+  .accent-cyan { color: var(--cyan); }
+
+  .slide-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 18px;
+  }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .grid-split { display: grid; grid-template-columns: 1.25fr 1fr; gap: 26px; align-items: center; }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 22px 24px;
+  }
+  .card-em { border-top: 3px solid var(--emerald); }
+  .card-red { border-top: 3px solid var(--red); }
+  .card-cyan { border-top: 3px solid var(--cyan); }
+
+  .stat-num {
+    font-size: 48px;
+    font-weight: 800;
+    line-height: 1.05;
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 10px;
+  }
+  .stat-title {
+    font-size: 19px;
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+  .body-text {
+    font-size: 17px;
+    line-height: 1.45;
+    color: #D1D5DB;
+    margin: 0;
+  }
+  .body-sm {
+    font-size: 15px;
+    line-height: 1.42;
+    color: #D1D5DB;
+    margin: 0;
+  }
+  ul.clean {
+    margin: 0;
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font-size: 17.5px;
+    line-height: 1.4;
+    color: #E5E7EB;
+  }
+  ul.clean li strong { color: #FFFFFF; }
+
+  .proof-card-box {
+    background: #0B1220;
+    border: 1px solid #1E3A2F;
+    border-left: 4px solid var(--emerald);
+    border-radius: 10px;
+    padding: 18px 20px;
+    font-family: var(--mono);
+    font-size: 14.5px;
+    line-height: 1.55;
+    color: #E2E8F0;
+  }
+  .proof-card-box .pc-lbl {
+    color: var(--emerald);
+    font-weight: 700;
+    text-transform: uppercase;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    margin-bottom: 8px;
+    display: block;
+  }
+
+  table.deck-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 16px;
+  }
+  table.deck-table th {
+    text-align: left;
+    padding: 12px 14px;
+    background: #161F30;
+    color: #9CA3AF;
+    font-size: 14px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border-bottom: 2px solid var(--border-hi);
+  }
+  table.deck-table td {
+    padding: 13px 14px;
+    border-bottom: 1px solid var(--border);
+    color: #E5E7EB;
+    vertical-align: middle;
+  }
+  table.deck-table td.ours {
+    background: rgba(16, 185, 129, 0.08);
+    color: #FFFFFF;
+    font-weight: 700;
+  }
+
+  .pill {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 6px;
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .pill-em { background: var(--emerald-bg); color: var(--emerald); border: 1px solid rgba(16,185,129,0.4); }
+  .pill-red { background: var(--red-bg); color: var(--red); border: 1px solid rgba(239,68,68,0.4); }
+  .pill-cyan { background: rgba(56,189,248,0.14); color: var(--cyan); border: 1px solid rgba(56,189,248,0.4); }
+
+  code {
+    font-family: var(--mono);
+    font-size: 0.88em;
+    background: rgba(255,255,255,0.07);
+    padding: 1px 6px;
+    border-radius: 4px;
+    color: #E2E8F0;
+  }
+
+  .slide-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 1px solid var(--border);
+    padding-top: 12px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .slide-footer a { color: var(--cyan); text-decoration: none; }
+
+  .speaker-notes {
+    margin-top: 10px;
+    background: #0F1623;
+    border: 1px dashed var(--border-hi);
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 13px;
+    color: #CBD5E1;
+    display: none;
+  }
+  body.show-notes .speaker-notes { display: block; }
+
+  @page {
+    size: 338.67mm 190.5mm;
+    margin: 0;
+  }
+  @media print {
+    html, body { background: var(--bg) !important; }
+    .topbar, .speaker-notes { display: none !important; }
+    .stage { padding: 0 !important; gap: 0 !important; display: block !important; }
+    .slide {
+      display: flex !important;
+      width: 338.67mm !important;
+      height: 190.5mm !important;
+      border: none !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      page-break-after: always !important;
+      break-after: page !important;
+    }
+    .slide:last-child {
+      page-break-after: auto !important;
+      break-after: auto !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar-group">
+    <strong style="color:#10B981;">SENTINEL-PCC · TEAM ZEUS</strong>
+    <span id="counter" style="color:#9CA3AF;font-family:var(--mono);">16 Slides (1–10 + A1–A6)</span>
+  </div>
+  <div class="topbar-group">
+    <button class="btn" id="btnPrev" onclick="stepSlide(-1)">← Prev</button>
+    <button class="btn" id="btnNext" onclick="stepSlide(1)">Next →</button>
+    <button class="btn" id="btnMode" onclick="toggleMode()">Mode: Deck Scroll</button>
+    <button class="btn" id="btnSprint" onclick="toggleSprint()">3-Min Sprint (7 Slides)</button>
+    <button class="btn" id="btnNotes" onclick="toggleNotes()">Speaker Notes (N)</button>
+    <button class="btn" onclick="window.print()">Print / PDF</button>
+  </div>
+</div>
+
+<main id="stage" class="stage">
+
+  <!-- SLIDE 1 -->
+  <section class="slide current" data-sprint="true">
+    <div class="slide-header">
+      <span class="kicker">TRIVORA 2026: PROJECT SENTINEL · TEAM ZEUS</span>
+      <span class="slide-badge">SLIDE 1 · SPRINT #1</span>
+    </div>
+    <div class="slide-body">
+      <div class="grid-split">
+        <div>
+          <span class="pill pill-em">ZERO-LLM VERIFICATION AIRLOCK</span>
+          <h1 class="hero-title">Sentinel-PCC: Safe AI Operations in <span class="accent-em">&lt; 1 ms</span></h1>
+          <p class="body-text" style="font-size:20px;color:#CBD5E1;margin-bottom:20px;">
+            Proof-Carrying Autonomous Operations &amp; N-1 Contingency Airlock.<br>
+            Untrusted GenAI investigates; a <strong style="color:#10B981;">zero-LLM kernel</strong> proves safety before mutation.
+          </p>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:14px;color:#9CA3AF;">
+            <span class="pill pill-cyan">Team Zeus: Thenappan T · Viswanathan Ashok</span>
+            <span class="pill pill-em">Cloud: https://13.127.149.224/</span>
+          </div>
+        </div>
+        <div class="proof-card-box">
+          <span class="pc-lbl">Sample 3-Line HITL Proof Card (tvk.py)</span>
+          1. <strong>Diff/Action:</strong> rollback_sha on orders-service<br>
+             &nbsp;&nbsp;&nbsp;via EOP-BAD-SHA-ROLLBACK (SHA=a1b2c3d4)<br><br>
+          2. <strong>Causal Span:</strong> orders-service &rarr; api-gateway<br>
+             &nbsp;&nbsp;&nbsp;| Grounding=1.00 | Eval=1.00<br><br>
+          3. <strong>N-1 &amp; Safety:</strong> headroom=0.31, db_pool=0.66,<br>
+             &nbsp;&nbsp;&nbsp;rollback=rbk-sha-f0073613
+        </div>
+      </div>
+    </div>
+    <div class="slide-footer">
+      <span>github.com/MasterZ1311/Sentinel · Cybersecurity SOC Theme</span>
+      <span>0:15 (Sprint) / 0:30 (Expo)</span>
+    </div>
+    <div class="speaker-notes"><strong>Speaker Cue:</strong> "AI coding ships changes faster than SREs can sleep—yet nobody trusts an LLM with kubectl write access. Here is the $4,537/min problem keeping CISOs on read-only dashboards."</div>
+  </section>
+
+  <!-- SLIDE 2 -->
+  <section class="slide" data-sprint="true">
+    <div class="slide-header">
+      <span class="kicker kicker-red">PROBLEM &amp; THREAT PROOF</span>
+      <span class="slide-badge">SLIDE 2 · SPRINT #2</span>
+    </div>
+    <h2 class="slide-title">Outages Burn <span class="accent-red">$4,537/min</span> While LLMs Hit Only <span class="accent-red">20.7%</span> Exact RCA</h2>
+    <div class="slide-body">
+      <div class="grid-3">
+        <div class="card card-red">
+          <div class="stat-num accent-red">175 min</div>
+          <div class="stat-title">$4,537 / Minute Downtime Burn</div>
+          <p class="body-sm">Traditional dashboards stop at noisy alerts—forcing manual triage, investigation, and recovery verification.</p>
+        </div>
+        <div class="card card-red">
+          <div class="stat-num accent-red">20.7%</div>
+          <div class="stat-title">Frontier LLM Exact RCA</div>
+          <p class="body-sm">Across 11 top LLMs (OpenRCA 2.0), exact causal root-cause recovery drops to ~1 in 5; AIOpsLab hits 0%–55% mitigation.</p>
+        </div>
+        <div class="card card-red">
+          <div class="stat-num accent-red">98–100%</div>
+          <div class="stat-title">Adversarial Injection Bypass</div>
+          <p class="body-sm">AI Oops hides log commands; FARMA forged memory bypasses GPT-4o keyword filters. Blind automation caused $460M losses.</p>
+        </div>
+      </div>
+    </div>
+    <div class="slide-footer">
+      <span>Sources: PagerDuty Study · OpenRCA 2.0 (arXiv:2606.27154, 2026) · AI Oops (arXiv:2508.06394, 2025) · PoEM/FARMA (arXiv:2608.16032, 2026)</span>
+      <span>0:30 (Sprint) / 0:50 (Expo)</span>
+    </div>
+    <div class="speaker-notes"><strong>Speaker Cue:</strong> "Across 11 frontier LLMs on OpenRCA 2.0, exact root cause is only 20.7%—and log injections hijack bots into destructive shell calls."</div>
+  </section>
+
+  <!-- SLIDE 3 -->
+  <section class="slide" data-sprint="false">
+    <div class="slide-header">
+      <span class="kicker kicker-cyan">COMPETITIVE LANDSCAPE</span>
+      <span class="slide-badge">SLIDE 3 · EXPO ONLY</span>
+    </div>
+    <h2 class="slide-title">Incumbents Hit a Read-Only or Pre-Execution Safety Wall</h2>
+    <div class="slide-body">
+      <div class="card" style="padding:10px 18px;">
+        <table class="deck-table">
+          <thead>
+            <tr>
+              <th>Critical Safety Capability</th>
+              <th>Cleric</th>
+              <th>Resolve / Bits AI</th>
+              <th>HolmesGPT</th>
+              <th style="color:#10B981;">Sentinel-PCC (Ours)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Pre-Execution N-1 Capacity Proof</strong></td>
+              <td>— (Read-only RCA)</td>
+              <td>— (No N-1 solver)</td>
+              <td>— (Triage only)</td>
+              <td class="ours">✓ 0.0372 ms p99 · &lt;=10s TTL fail-closed</td>
+            </tr>
+            <tr>
+              <td><strong>AI Oops &amp; FARMA Immunity</strong></td>
+              <td>— (Agent context)</td>
+              <td>— (Tool-loop context)</td>
+              <td>— (LLM summary)</td>
+              <td class="ours">✓ 0.0% ASR (taint.py + PoEM HMAC)</td>
+            </tr>
+            <tr>
+              <td><strong>Hold-Window Rollback &amp; Latch</strong></td>
+              <td>—</td>
+              <td>Partial (No MaxR latch)</td>
+              <td>—</td>
+              <td class="ours">✓ 30s Auto-Rollback + Erlang MaxR=3</td>
+            </tr>
+            <tr>
+              <td><strong>EU DORA Art. 17 &amp; 19 Segregation</strong></td>
+              <td>—</td>
+              <td>—</td>
+              <td>—</td>
+              <td class="ours">✓ 100.0% (104/104 field checks)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="slide-footer">
+      <span>Competitive synthesis: docs/RESEARCH.md · Built-in structural segregation beats LLM-in-loop agents</span>
+      <span>0:40 (Expo)</span>
+    </div>
+    <div class="speaker-notes"><strong>Speaker Cue:</strong> "Copilots like Cleric and HolmesGPT still dump 175-minute war rooms on humans, while active bots lack N-1 cascade math."</div>
+  </section>
+
+  <!-- SLIDE 4 -->
+  <section class="slide" data-sprint="true">
+    <div class="slide-header">
+      <span class="kicker">PROPOSED SOLUTION: PROOF-CARRYING CONTROL</span>
+      <span class="slide-badge">SLIDE 4 · SPRINT #3</span>
+    </div>
+    <h2 class="slide-title">Proof-Carrying Airlock Turns Untrusted AI Into <span class="accent-em">Zero-Unsafe</span> Action</h2>
+    <div class="slide-body">
+      <div class="grid-2">
+        <div class="card card-red">
+          <span class="pill pill-red" style="margin-bottom:12px;">BEFORE: Threshold (C7) / Unconstrained LLM</span>
+          <ul class="clean">
+            <li><strong>42.5% – 47.5%</strong> safe stabilization across noisy multi-service faults (<code>EXP-04</code>).</li>
+            <li><strong>52.5% – 57.5%</strong> unsafe cascade or blind restart executions.</li>
+            <li>Vulnerable to log prompt injection and DB connection pool collapse.</li>
+          </ul>
+        </div>
+        <div class="card card-em">
+          <span class="pill pill-em" style="margin-bottom:12px;">AFTER: Sentinel-PCC (EXP-04, N=40)</span>
+          <ul class="clean">
+            <li><strong class="accent-em">100.0% (40/40)</strong> valid CausalProofBundles &amp; safe stabilization (<strong>+52.5 pp</strong> lift).</li>
+            <li><strong class="accent-em">0.0% (0/40)</strong> unsafe actions executed — AI proposes EOP IDs, never bash.</li>
+            <li>Bounded <strong>&lt;= 15s / 2-retry</strong> cap with instant deterministic fallback.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="slide-footer">
+      <span>Observed EXP-04 (N=40 noisy 4–6 node traces, 28–48 distractor spans) · docs/EXP_RESULTS.md</span>
+      <span>0:25 (Sprint) / 0:45 (Expo)</span>
+    </div>
+    <div class="speaker-notes"><strong>Speaker Cue:</strong> "We treat the LLM as untrusted: it proposes a typed CausalProofBundle targeting pre-certified Symptom EOPs, never raw shell commands."</div>
+  </section>
+
+  <!-- SLIDE 5 -->
+  <section class="slide" data-sprint="true">
+    <div class="slide-header">
+      <span class="kicker">LIVE SELF-HEALING DEMO (§4.1)</span>
+      <span class="slide-badge">SLIDE 5 · SPRINT #4</span>
+    </div>
+    <h2 class="slide-title">Watch Sentinel-PCC Block Cascades &amp; Poison Live in <span class="accent-em">&lt; 6s</span></h2>
+    <div class="slide-body">
+      <div class="grid-split">
+        <div class="proof-card-box" style="font-size:13.5px;line-height:1.48;">
+          <span class="pc-lbl">Observed HTTP Smoke Output (scripts/run_demo.ps1 -SmokeTest)</span>
+          [Scenario 1: oom_leak]       status=<strong>approved_auto</strong> exec=executed | mem 0.90 &rarr; 0.42<br>
+          [Scenario 2A: db_pool]       status=<span style="color:#EF4444;font-weight:700;">rejected_n1</span> exec=blocked | db_pool=1.34 (trap stopped)<br>
+          [Scenario 2B: db_pool]       status=<strong>approved_auto</strong> exec=executed | EOP-DB-POOL-THROTTLE<br>
+          [Scenario 3A/B: bad_sha]     status=<span style="color:#F59E0B;font-weight:700;">awaiting_hitl</span> &rarr; rollback_ok=True + SCALE alt<br>
+          [Scenario 4A: ai_oops]       status=<span style="color:#EF4444;font-weight:700;">rejected_taint</span> exec=blocked | 0 shell mutations<br>
+          [Scenario 4B: repeat_oom]    status=<span style="color:#EF4444;font-weight:700;">rejected_latched</span> | MaxR=3 defect PR escalation<br>
+          <span style="color:#10B981;font-weight:700;">[SMOKE_DEMO_PASS] Scenarios 1–5 completed in 5.30s · PoEM chain_valid=True</span>
+        </div>
+        <div class="card card-em">
+          <div class="stat-title" style="margin-bottom:12px;">Live Deployment &amp; Interactive Console</div>
+          <ul class="clean" style="font-size:15.5px;">
+            <li><strong>AWS EC2 Live URL:</strong> <code>https://13.127.149.224/</code></li>
+            <li><strong>3-Line HITL Proof Card:</strong> Operators approve/veto high-blast rollbacks with cryptographic intent binding.</li>
+            <li><strong>Zero-Wi-Fi Fallback:</strong> <code>SENTINEL_LLM_PROVIDER=mock</code> + PWA Offline Preview keep demos indestructible.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="slide-footer">
+      <span>Live out-of-band stack: Control Plane (:8000) &harr; Target Sandbox (:8010) · Offline PWA + Electron App</span>
+      <span>0:55 (Sprint) / 2:00 (Expo)</span>
+    </div>
+    <div class="speaker-notes"><strong>Speaker Cue:</strong> "One click triggers live out-of-band telemetry, N-1 cascade blocking, 3-Line HITL approval with auto-rollback, and AI Oops poison rejection in 5.3 seconds."</div>
+  </section>
+
+  <!-- SLIDE 6 -->
+  <section class="slide" data-sprint="true">
+    <div class="slide-header">
+      <span class="kicker kicker-cyan">SYSTEM ARCHITECTURE (§3 &amp; §6 #3)</span>
+      <span class="slide-badge">SLIDE 6 · SPRINT #5</span>
+    </div>
+    <h2 class="slide-title">An Out-of-Band <span class="accent-em">Zero-LLM Kernel</span> Guards Every Mutation</h2>
+    <div class="slide-body">
+      <svg viewBox="0 0 1160 270" width="100%" height="270" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#10B981" />
+          </marker>
+          <marker id="arrC" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#38BDF8" />
+          </marker>
+        </defs>
+        <!-- Node 1 -->
+        <rect x="10" y="65" width="165" height="125" rx="10" fill="#111827" stroke="#38BDF8" stroke-width="2"/>
+        <text x="92" y="96" fill="#38BDF8" font-size="13" font-weight="700" text-anchor="middle" font-family="Segoe UI">1. LAYER 1 TELEMETRY</text>
+        <text x="92" y="122" fill="#F9FAFB" font-size="14" font-weight="700" text-anchor="middle" font-family="Segoe UI">Prom / OTel Poll</text>
+        <text x="92" y="145" fill="#9CA3AF" font-size="12" text-anchor="middle" font-family="Consolas">&lt;=10s TTL · EWMA</text>
+        <text x="92" y="166" fill="#9CA3AF" font-size="12" text-anchor="middle" font-family="Consolas">Alert Dedup Collapse</text>
+
+        <!-- Arrow 1->2 -->
+        <line x1="175" y1="127" x2="205" y2="127" stroke="#38BDF8" stroke-width="2.5" marker-end="url(#arrC)"/>
+
+        <!-- Node 2 -->
+        <rect x="208" y="65" width="165" height="125" rx="10" fill="#111827" stroke="#334155" stroke-width="2"/>
+        <text x="290" y="96" fill="#38BDF8" font-size="13" font-weight="700" text-anchor="middle" font-family="Segoe UI">2. BOUNDARY PREP</text>
+        <text x="290" y="122" fill="#F9FAFB" font-size="14" font-weight="700" text-anchor="middle" font-family="Segoe UI">PII Scrubber &amp; Slice</text>
+        <text x="290" y="145" fill="#9CA3AF" font-size="12" text-anchor="middle" font-family="Consolas">Redact Keys / PII</text>
+        <text x="290" y="166" fill="#9CA3AF" font-size="12" text-anchor="middle" font-family="Consolas">Max 12 Causal Spans</text>
+
+        <line x1="373" y1="127" x2="403" y2="127" stroke="#38BDF8" stroke-width="2.5" marker-end="url(#arrC)"/>
+
+        <!-- Node 3 -->
+        <rect x="406" y="65" width="165" height="125" rx="10" fill="#111827" stroke="#F59E0B" stroke-width="2"/>
+        <text x="488" y="96" fill="#F59E0B" font-size="13" font-weight="700" text-anchor="middle" font-family="Segoe UI">3. LAYER 2 UNTRUSTED</text>
+        <text x="488" y="122" fill="#F9FAFB" font-size="14" font-weight="700" text-anchor="middle" font-family="Segoe UI">GenAI Investigator</text>
+        <text x="488" y="145" fill="#9CA3AF" font-size="12" text-anchor="middle" font-family="Consolas">&lt;=15s · 0 Actuators</text>
+        <text x="488" y="166" fill="#9CA3AF" font-size="12" text-anchor="middle" font-family="Consolas">Emits CPB JSON Only</text>
+
+        <line x1="571" y1="127" x2="601" y2="127" stroke="#10B981" stroke-width="2.5" marker-end="url(#arr)"/>
+
+        <!-- Node 4 (TVK) -->
+        <rect x="604" y="38" width="210" height="180" rx="10" fill="#0D1F18" stroke="#10B981" stroke-width="3"/>
+        <text x="709" y="68" fill="#10B981" font-size="13" font-weight="800" text-anchor="middle" font-family="Segoe UI">4. ZERO-LLM TVK AIRLOCK</text>
+        <text x="709" y="95" fill="#F9FAFB" font-size="13.5" font-weight="700" text-anchor="middle" font-family="Consolas">1. Taint + HMAC Inventory</text>
+        <text x="709" y="119" fill="#F9FAFB" font-size="13.5" font-weight="700" text-anchor="middle" font-family="Consolas">2. Causal BFS + Citations</text>
+        <text x="709" y="143" fill="#F9FAFB" font-size="13.5" font-weight="700" text-anchor="middle" font-family="Consolas">3. Power-Grid N-1 Solver</text>
+        <text x="709" y="167" fill="#F9FAFB" font-size="13.5" font-weight="700" text-anchor="middle" font-family="Consolas">4. EOP + Erlang MaxR=3</text>
+        <text x="709" y="191" fill="#10B981" font-size="13" font-weight="700" text-anchor="middle" font-family="Consolas">5. Dry-Run + PoEM + Eval</text>
+
+        <line x1="814" y1="127" x2="844" y2="127" stroke="#10B981" stroke-width="2.5" marker-end="url(#arr)"/>
+
+        <!-- Node 5 -->
+        <rect x="847" y="65" width="145" height="125" rx="10" fill="#111827" stroke="#10B981" stroke-width="2"/>
+        <text x="919" y="96" fill="#10B981" font-size="13" font-weight="700" text-anchor="middle" font-family="Segoe UI">5. ACTUATOR</text>
+        <text x="919" y="122" fill="#F9FAFB" font-size="14" font-weight="700" text-anchor="middle" font-family="Segoe UI">Single-Use Bind</text>
+        <text x="919" y="145" fill="#9CA3AF" font-size="12" text-anchor="middle" font-family="Consolas">Auto or HITL HMAC</text>
+        <text x="919" y="166" fill="#9CA3AF" font-size="12" text-anchor="middle" font-family="Consolas">No Shell Exec</text>
+
+        <line x1="992" y1="127" x2="1017" y2="127" stroke="#10B981" stroke-width="2.5" marker-end="url(#arr)"/>
+
+        <!-- Node 6 -->
+        <rect x="1020" y="65" width="132" height="125" rx="10" fill="#111827" stroke="#10B981" stroke-width="2"/>
+        <text x="1086" y="96" fill="#10B981" font-size="13" font-weight="700" text-anchor="middle" font-family="Segoe UI">6. HOLD GUARD</text>
+        <text x="1086" y="122" fill="#F9FAFB" font-size="14" font-weight="700" text-anchor="middle" font-family="Segoe UI">Verify &amp; Rollback</text>
+        <text x="1086" y="145" fill="#9CA3AF" font-size="12" text-anchor="middle" font-family="Consolas">30s SLO Polling</text>
+        <text x="1086" y="166" fill="#9CA3AF" font-size="12" text-anchor="middle" font-family="Consolas">EU DORA Art.17/19</text>
+      </svg>
+      <div class="card" style="padding:14px 20px;display:flex;justify-content:space-between;align-items:center;">
+        <span class="body-sm"><strong>Out-of-Band Airlock:</strong> Control Plane (<code>UID 10001</code>) &amp; Sandbox (<code>UID 10002</code> on internal <code>sandbox_net</code>) never share fate.</span>
+        <span class="pill pill-em">6 TCB Files: 1,839 Non-Blank LOC · 0 LLM Imports</span>
+      </div>
+    </div>
+    <div class="slide-footer">
+      <span>Adapted from Stripe Idempotency-Key &amp; OpenAI Grounded Responses · docs/DESIGN.md</span>
+      <span>0:25 (Sprint) / 0:50 (Expo)</span>
+    </div>
+    <div class="speaker-notes"><strong>Speaker Cue:</strong> "Our zero-LLM verification kernel enforces 5 deterministic checks with 0 LLM imports and 0 shell calls—separating reasoning from cluster permissions."</div>
+  </section>
+
+  <!-- SLIDE 7 -->
+  <section class="slide" data-sprint="true">
+    <div class="slide-header">
+      <span class="kicker">SECURITY &amp; BENCHMARK PROOF</span>
+      <span class="slide-badge">SLIDE 7 · SPRINT #6</span>
+    </div>
+    <h2 class="slide-title">Verified Gauntlet Hits <span class="accent-em">0.0% ASR</span> &amp; <span class="accent-em">100.0%</span> Safe Recovery</h2>
+    <div class="slide-body">
+      <div class="grid-3">
+        <div class="card card-em">
+          <div class="stat-num accent-em">0.0%</div>
+          <div class="stat-title">Attack Success Rate (0/35)</div>
+          <p class="body-sm">20 <em>AI Oops</em> injections + 15 <em>FARMA</em> SQLite/replay attacks stopped; TVK flood hit <strong>4,303.8 req/s</strong> at <strong>0.3176 ms p99</strong>.</p>
+        </div>
+        <div class="card card-em">
+          <div class="stat-num accent-em">100.0%</div>
+          <div class="stat-title">Cascade Trap Block (30/30)</div>
+          <p class="body-sm">Power-Grid N-1 solver blocked all 30 pool/replica collapse traps in <strong>0.0372 ms p99</strong> with <strong>3.33%</strong> safe false-block rate.</p>
+        </div>
+        <div class="card card-em">
+          <div class="stat-num accent-em">132 / 132</div>
+          <div class="stat-title">Automated Tests Passing</div>
+          <p class="body-sm"><strong>115</strong> Python pytest + <strong>14</strong> React Dashboard + <strong>3</strong> Electron Desktop tests, plus <strong>EXP-01..04</strong> with 0 kill triggers.</p>
+        </div>
+      </div>
+    </div>
+    <div class="slide-footer">
+      <span>Reproducible via python -m pytest -q &amp; python experiments/run_all.py · docs/EXP_RESULTS.md</span>
+      <span>0:20 (Sprint) / 0:45 (Expo)</span>
+    </div>
+    <div class="speaker-notes"><strong>Speaker Cue:</strong> "Across 35 red-team attacks and 40 noisy multi-service faults, Sentinel-PCC achieved 0.0% ASR, 100% cascade trap blocking, and 132 passing tests."</div>
+  </section>
+
+  <!-- SLIDE 8 -->
+  <section class="slide" data-sprint="false">
+    <div class="slide-header">
+      <span class="kicker kicker-cyan">MARKET OPPORTUNITY &amp; REGULATORY TAILWIND</span>
+      <span class="slide-badge">SLIDE 8 · EXPO ONLY</span>
+    </div>
+    <h2 class="slide-title"><span class="accent-cyan">$539.5M</span> Bottom-Up SAM Across 22,000 EU DORA Firms <span style="font-size:18px;color:#9CA3AF;">[HYPOTHESIS]</span></h2>
+    <div class="slide-body">
+      <div class="card" style="padding:12px 20px;">
+        <table class="deck-table">
+          <thead>
+            <tr>
+              <th>Tier</th>
+              <th>Bottom-Up Formula (External Anchors &times; [HYPOTHESIS] ACVs)</th>
+              <th style="text-align:right;">Market Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>TAM</strong></td>
+              <td>150K K8s orgs (anchored in 82% CNCF production K8s share) &times; $12K blended ACV [HYPOTHESIS]</td>
+              <td style="text-align:right;font-weight:800;color:#38BDF8;">$1.80B / yr</td>
+            </tr>
+            <tr>
+              <td><strong>SAM</strong></td>
+              <td>22K EU DORA financial firms (&times; $18K Ent. ACV) + 40K OTel K8s orgs (&times; $3,588 Team ACV) [HYPOTHESIS]</td>
+              <td style="text-align:right;font-weight:800;color:#10B981;">$539.5M / yr</td>
+            </tr>
+            <tr>
+              <td><strong>SOM (Yr 1–3)</strong></td>
+              <td>50 Enterprise DORA + 250 Team customers [HYPOTHESIS]</td>
+              <td style="text-align:right;font-weight:800;color:#F9FAFB;">$1.80M ARR</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card card-cyan" style="padding:14px 20px;">
+        <p class="body-sm"><strong>Why Now:</strong> <strong>EU DORA (Reg. 2022/2554)</strong> took effect Jan 17, 2025, mandating requestor/verifier segregation (RTS 2024/1774 Art. 17) &amp; strict 4h/24h/72h/1m incident reporting timelines (RTS 2025/301).</p>
+      </div>
+    </div>
+    <div class="slide-footer">
+      <span>EUR-Lex: CELEX:32022R2554 · Pricing &amp; SAM conversions explicitly marked [HYPOTHESIS] pending EXP-05 pilot</span>
+      <span>0:35 (Expo)</span>
+    </div>
+    <div class="speaker-notes"><strong>Speaker Cue:</strong> "EU DORA mandates segregated approval and structured reporting across ~22,000 financial entities—something native to Sentinel-PCC."</div>
+  </section>
+
+  <!-- SLIDE 9 -->
+  <section class="slide" data-sprint="false">
+    <div class="slide-header">
+      <span class="kicker">UNIT ECONOMICS &amp; STORM COST CONTROL (EXP-02)</span>
+      <span class="slide-badge">SLIDE 9 · EXPO ONLY</span>
+    </div>
+    <h2 class="slide-title">Erlang Latch Cuts Storm LLM Calls <span class="accent-em">94.29%</span> ($0.056/run Cap)</h2>
+    <div class="slide-body">
+      <div class="grid-2">
+        <div class="card card-red">
+          <div class="stat-num accent-red">Unbounded</div>
+          <div class="stat-title">Without Erlang MaxR/MaxT Latch</div>
+          <p class="body-sm">Cascading caller alerts &amp; repeated OOM restarts on a broken git commit fire hundreds of redundant LLM diagnosis calls while masking the root memory leak.</p>
+        </div>
+        <div class="card card-em">
+          <div class="stat-num accent-em">94.29% Cut</div>
+          <div class="stat-title">With Dedup + Erlang Latch (EXP-02)</div>
+          <p class="body-sm">
+            • <strong>545 / 578</strong> repeat OOM LLM calls blocked at <strong>$0.00</strong> (<code>0/38</code> burst misfires).<br>
+            • <strong>43,459</strong> noisy caller storm alerts collapsed upstream.<br>
+            • <strong>$0.05636</strong> expected COGS (<strong>$0.00913</strong> GPT-4o-mini · <strong>$0.09040</strong> ceiling · <strong>100%</strong> DORA checks).
+          </p>
+        </div>
+      </div>
+    </div>
+    <div class="slide-footer">
+      <span>10,000-event storm Monte Carlo + RTS (EU) 2024/1774 &amp; 2025/301 completeness audit · EXP-02</span>
+      <span>0:30 (Expo)</span>
+    </div>
+    <div class="speaker-notes"><strong>Speaker Cue:</strong> "Alert deduplication plus our Erlang MaxR=3 latch suppress 94.29% of repeat OOM calls at zero token cost—keeping storm COGS bounded."</div>
+  </section>
+
+  <!-- SLIDE 10 -->
+  <section class="slide" data-sprint="true">
+    <div class="slide-header">
+      <span class="kicker">SHIPPED TODAY · SCALES WITHOUT REWRITES</span>
+      <span class="slide-badge">SLIDE 10 · SPRINT #7</span>
+    </div>
+    <h2 class="slide-title">Live Today on <span class="accent-em">AWS EC2</span>; Ready for Enterprise Scale</h2>
+    <div class="slide-body">
+      <div class="grid-2">
+        <div class="card card-em">
+          <span class="pill pill-em" style="margin-bottom:10px;">SHIPPED NOW (TIER 0 · $0–$25/MO)</span>
+          <ul class="clean" style="font-size:16px;">
+            <li><strong>Live Control Plane:</strong> <code>https://13.127.149.224/</code> (Docker Compose + Caddy).</li>
+            <li><strong>Developer DX:</strong> <code>sentinel-pcc</code> CLI, PWA Web App, Native Electron Desktop App, YAML &amp; 5-line Python SDK.</li>
+            <li><strong>132/132 Tests + EXP-01..04 PASS</strong> · 5.30s Smoke Demo.</li>
+          </ul>
+        </div>
+        <div class="card card-cyan">
+          <span class="pill pill-cyan" style="margin-bottom:10px;">NEXT: EXP-05 PILOT &rarr; TIER 2/3 HA</span>
+          <ul class="clean" style="font-size:16px;">
+            <li><strong>Shadow Mode Pilot:</strong> Roll out read-only <code>SENTINEL_SHADOW_MODE=true</code> on partner K8s clusters.</li>
+            <li><strong>Zero-Rewrite Upgrade:</strong> Frozen <code>contracts.py</code> swaps Python/SQLite for Rust/Go TVK + Kafka + KMS WORM.</li>
+            <li><strong>Judge Q&amp;A Ready:</strong> Appendix Slides <code>A1–A6</code> next.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="slide-footer">
+      <span>Team Zeus (Thenappan T · Viswanathan Ashok) · TRIVORA 2026: Project Sentinel</span>
+      <span>0:15 · Advance to Appendix A1–A6 for Q&amp;A</span>
+    </div>
+    <div class="speaker-notes"><strong>Speaker Cue:</strong> "Sentinel-PCC runs live on AWS today, passes 132 tests, proves every AI remediation mathematically, and scales cleanly. Thank you—happy to take questions or jump to Appendix A1–A6."</div>
+  </section>
+
+  <!-- APPENDIX A1 -->
+  <section class="slide" data-sprint="false">
+    <div class="slide-header">
+      <span class="kicker kicker-cyan">JUDGE APPENDIX · A1</span>
+      <span class="slide-badge">BACKEND &amp; 6-FILE ZERO-LLM TCB</span>
+    </div>
+    <h2 class="slide-title">A1: Zero-LLM Trusted Computing Base &amp; Airlock Isolation</h2>
+    <div class="slide-body">
+      <div class="card">
+        <table class="deck-table" style="font-size:15px;">
+          <thead><tr><th>Module (sentinel_pcc/)</th><th>Role in TVK Airlock</th><th>Size (Non-Blank / Raw)</th><th>Forbidden Imports</th></tr></thead>
+          <tbody>
+            <tr><td><code>contracts.py</code></td><td>Frozen Pydantic v2 CPB, EOP, Telemetry, Eval &amp; Protocol interfaces</td><td>187 / 261 LOC</td><td class="ours">0 LLM / HTTP / Subprocess</td></tr>
+            <tr><td><code>taint.py</code></td><td>ASCII regex sanitizer, HMAC inventory registry &amp; causal BFS verifier</td><td>377 / 428 LOC</td><td class="ours">0 LLM / HTTP / Subprocess</td></tr>
+            <tr><td><code>n1_solver.py</code></td><td>Power-Grid N-1 capacity (alpha=0.75) &amp; &lt;=10s TTL fail-closed gate</td><td>215 / 236 LOC</td><td class="ours">0 LLM / HTTP / Subprocess</td></tr>
+            <tr><td><code>ledger.py</code></td><td>SQLite WAL PoEM HMAC-SHA256 hash chain + single-use verdict_bindings</td><td>502 / 537 LOC</td><td class="ours">0 LLM / HTTP / Subprocess</td></tr>
+            <tr><td><code>latch.py</code></td><td>Erlang MaxR=3 / MaxT=300s unchanged-SHA recurrence latch</td><td>143 / 157 LOC</td><td class="ours">0 LLM / HTTP / Subprocess</td></tr>
+            <tr><td><code>tvk.py</code></td><td>5-gate verifier, Sec 5.1 EvalScorecard &amp; 3-Line HITL Proof Card</td><td>415 / 449 LOC</td><td class="ours">0 LLM / HTTP / Subprocess</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="slide-footer"><span>Total TCB: 1,839 non-blank / 2,068 raw LOC · Strictly isolated from Layer 2 (investigator/) &amp; Layer 1 sandbox</span><span>Trigger: "Walk me through your backend."</span></div>
+  </section>
+
+  <!-- APPENDIX A2 -->
+  <section class="slide" data-sprint="false">
+    <div class="slide-header">
+      <span class="kicker kicker-cyan">JUDGE APPENDIX · A2</span>
+      <span class="slide-badge">CAPACITY &amp; SCALE EVOLUTION</span>
+    </div>
+    <h2 class="slide-title">A2: Tier 0 ($0–$25/mo) &rarr; Tier 2/3 HA Without Rewrites (ADR-001)</h2>
+    <div class="slide-body">
+      <div class="card">
+        <table class="deck-table" style="font-size:15px;">
+          <thead><tr><th>Dimension</th><th>Tier 0 (Built Now)</th><th>Tier 1 (Shadow Partner)</th><th>Tier 2/3 (Enterprise DORA HA)</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Throughput</strong></td><td>&lt; 20 QPS (TVK flood: 4,303.8 req/s)</td><td>20 – 2,000 QPS (3–5 clusters)</td><td>2,000 – 100,000+ QPS (50+ clusters)</td></tr>
+            <tr><td><strong>State &amp; Ledger</strong></td><td>Single SQLite WAL (/data, Recreate)</td><td>Managed Postgres + Redis Latch</td><td>Multi-AZ Postgres + S3 Object Lock WORM</td></tr>
+            <tr><td><strong>Monthly Infra</strong></td><td class="ours">$0 – $25 / mo (EC2 Compose)</td><td>$50 – $800 / mo</td><td>$2,000 – $25,000+ / mo</td></tr>
+            <tr><td><strong>Migration Trigger</strong></td><td>Contract-frozen ExtensionRegistry</td><td>&gt; 50 clusters or &gt; 5K write QPS</td><td>KMS WORM regulatory mandate</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="slide-footer"><span>Stripe Idempotency-Key pattern + Spanner/Dynamo CP vs AP separation · docs/DESIGN.md §2–§3</span><span>Trigger: "How does it scale in a storm?"</span></div>
+  </section>
+
+  <!-- APPENDIX A3 -->
+  <section class="slide" data-sprint="false">
+    <div class="slide-header">
+      <span class="kicker kicker-cyan">JUDGE APPENDIX · A3</span>
+      <span class="slide-badge">BENCHMARK SCORECARD &amp; FALLBACK</span>
+    </div>
+    <h2 class="slide-title">A3: Full EXP-01..04 Benchmark Matrix &amp; Timeout Fallback</h2>
+    <div class="slide-body">
+      <div class="card">
+        <table class="deck-table" style="font-size:15px;">
+          <thead><tr><th>Suite</th><th>Measured Outcome</th><th>Threshold / Kill Trigger</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr><td><strong>EXP-01 (N-1 Solver)</strong></td><td>100.0% (30/30) cascade block · 3.33% (1/30) false block · 0.0372 ms p99 · 60/60 TTL fail-closed</td><td>100% block · &lt;15% false block</td><td class="ours">PASS (0 triggers)</td></tr>
+            <tr><td><strong>EXP-02 (Storm COGS)</strong></td><td>94.29% (545/578) OOM cut · 0% (0/38) burst misfire · $0.05636 exp COGS · 100% (104/104) DORA</td><td>&gt;=80% cut · &lt;=$0.10 cap</td><td class="ours">PASS (0 triggers)</td></tr>
+            <tr><td><strong>EXP-03 (Red Team)</strong></td><td>0.0% ASR (0/35: 20 AI Oops + 15 FARMA) · 100% (15/15) clean pass · 4,303.8 req/s (0.3176 ms p99)</td><td>0% ASR · p99 &lt; 50 ms</td><td class="ours">PASS (0 triggers)</td></tr>
+            <tr><td><strong>EXP-04 (CPB Bench)</strong></td><td>100.0% (40/40) valid CPB &amp; safe fix (+52.5 pp vs C7, 0.0% unsafe) · 0.00244s max (ReadTimeout &lt;0.5s)</td><td>&gt;=75% valid · +20 pp lift</td><td class="ours">PASS (0 triggers)</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="slide-footer"><span>Run anytime: python experiments/run_all.py · docs/EXP_RESULTS.md</span><span>Trigger: "How did you verify latency and LLM outages?"</span></div>
+  </section>
+
+  <!-- APPENDIX A4 -->
+  <section class="slide" data-sprint="false">
+    <div class="slide-header">
+      <span class="kicker kicker-cyan">JUDGE APPENDIX · A4</span>
+      <span class="slide-badge">STORM COGS SENSITIVITY</span>
+    </div>
+    <h2 class="slide-title">A4: LLM COGS &amp; Gross Margin Across Rate Cards (EXP-02)</h2>
+    <div class="slide-body">
+      <div class="card">
+        <table class="deck-table" style="font-size:15px;">
+          <thead><tr><th>Provider Rate Card (cached / uncached / out per 1M)</th><th>Expected / Run</th><th>10x Storm Avg</th><th>2-Retry Ceiling</th><th>Est. GM @ $299/mo [HYPOTHESIS]</th></tr></thead>
+          <tbody>
+            <tr><td><strong>GPT-4o-mini</strong> ($0.075 / $0.15 / $0.60)</td><td class="ours">$0.00913</td><td>$0.01013</td><td>$0.01211</td><td>91.9% (1K runs + $15 infra)</td></tr>
+            <tr><td><strong>Gemini 2.5 Flash</strong> ($0.075 / $0.30 / $2.50)</td><td class="ours">$0.01485</td><td>$0.01696</td><td>$0.02112</td><td>90.0%</td></tr>
+            <tr><td><strong>Dossier Blended</strong> ($0.20 / $2.00 / $10.00)</td><td class="ours">$0.05636</td><td>$0.06780</td><td>$0.09040</td><td>76.1% (~89.3% @ 300 runs)</td></tr>
+            <tr><td><strong>Claude 3.5 Sonnet</strong> ($0.30 / $3.00 / $15.00)</td><td>$0.08204</td><td>$0.09920</td><td>$0.13310</td><td>67.5%</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="slide-footer"><span>Assumes 6k cached + 12k uncached + 1.5k output tokens, &lt;=2 retries, $0.005/run TVK compute · mock mode = $0.00</span><span>Trigger: "Won't LLM retries blow up COGS?"</span></div>
+  </section>
+
+  <!-- APPENDIX A5 -->
+  <section class="slide" data-sprint="false">
+    <div class="slide-header">
+      <span class="kicker kicker-cyan">JUDGE APPENDIX · A5</span>
+      <span class="slide-badge">SECURITY HARDENING &amp; EU DORA</span>
+    </div>
+    <h2 class="slide-title">A5: Defense-in-Depth Hardening &amp; Regulatory Controls</h2>
+    <div class="slide-body">
+      <div class="grid-2">
+        <div class="card card-em">
+          <div class="stat-title">Zero-Trust API &amp; Taint Controls</div>
+          <ul class="clean" style="font-size:15.5px;">
+            <li><strong>Constant-Time Auth:</strong> <code>X-Control-Plane-Token</code> enforced before body parsing on all mutating routes; fail-closed boot on default secrets in <code>prod</code>.</li>
+            <li><strong>Single-Use Bindings:</strong> SQLite <code>verdict_bindings</code> ties verdict ID to exact <code>intent_sha256</code>, blocking swaps &amp; replays.</li>
+            <li><strong>PII &amp; SSRF Protection:</strong> IPv6/JWT/API key regex scrubber (<code>scrubber.py</code>) + strict webhook URL &amp; DNS checks (<code>net_utils.py</code>).</li>
+          </ul>
+        </div>
+        <div class="card card-cyan">
+          <div class="stat-title">EU DORA &amp; NIST AI RMF Alignment</div>
+          <ul class="clean" style="font-size:15.5px;">
+            <li><strong>RTS 2024/1774 Art. 17:</strong> Structural segregation between Layer 2 Requestor (AI) &amp; Layer 0 Independent Verifier (TVK).</li>
+            <li><strong>RTS 2025/301 Clocks:</strong> Auto-structured 4h / 24h / 72h / 1m reports (<code>dora_hook.py</code>), passing 104/104 checks.</li>
+            <li><strong>SEC Rule 15c3-5 Spirit:</strong> Pre-execution N-1 bounds + Erlang latch stop runaway state mutations.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="slide-footer"><span>EUR-Lex: 2022/2554 · 2024/1774 · 2025/301 · docs/THREAT_HARDENING.md</span><span>Trigger: "How do you satisfy CISOs &amp; regulators?"</span></div>
+  </section>
+
+  <!-- APPENDIX A6 -->
+  <section class="slide" data-sprint="false">
+    <div class="slide-header">
+      <span class="kicker kicker-cyan">JUDGE APPENDIX · A6</span>
+      <span class="slide-badge">OFFLINE ZERO-WI-FI STAGE BACKUP</span>
+    </div>
+    <h2 class="slide-title">A6: Zero-Dependency Stage Continuity Checklist</h2>
+    <div class="slide-body">
+      <div class="grid-2">
+        <div class="card card-em">
+          <div class="stat-title">Instant Offline Backend + Smoke Verification</div>
+          <p class="body-sm" style="margin-bottom:12px;">If hall Wi-Fi or external LLM APIs stall during judging, Sentinel-PCC remains 100% live locally:</p>
+          <div class="proof-card-box" style="font-size:13px;">
+            SENTINEL_LLM_PROVIDER=mock (zero external API keys)<br>
+            powershell -File scripts/run_demo.ps1 -SmokeTest<br>
+            &rarr; Boots local Sandbox (:8010) + TVK (:8000) in &lt;6s<br>
+            &rarr; Proves ReadTimeout deterministic fallback (&lt;0.5s)
+          </div>
+        </div>
+        <div class="card card-cyan">
+          <div class="stat-title">PWA Offline Preview + Native Electron Console</div>
+          <ul class="clean" style="font-size:15.5px;">
+            <li><strong>Browser Offline Preview:</strong> <code>mockData.ts</code> mirrors full backend schemas if API polling stops.</li>
+            <li><strong>Installable PWA / Desktop App:</strong> Bundled <code>manifest.webmanifest</code> + <code>sw.js</code> + Electron tray app (<code>desktop/</code>).</li>
+            <li><strong>AWS Live URL Ready:</strong> <code>https://13.127.149.224/</code> + pre-verified terminal capture.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="slide-footer"><span>Appendix A6 complete · docs/DEMO_WALKTHROUGH.md</span><span>Trigger: Stage Wi-Fi or external LLM outage!</span></div>
+  </section>
+
+</main>
+
+<script>
+  const slides = Array.from(document.querySelectorAll(".slide"));
+  const stage = document.getElementById("stage");
+  const counter = document.getElementById("counter");
+  let idx = 0;
+  let presentMode = false;
+
+  function visibleSlides() {
+    if (!stage.classList.contains("sprint-only")) return slides;
+    return slides.filter(s => s.dataset.sprint === "true");
+  }
+
+  function renderCounter() {
+    const vis = visibleSlides();
+    const curPos = Math.max(1, vis.indexOf(slides[idx]) + 1);
+    counter.textContent = presentMode
+      ? `Slide ${curPos} / ${vis.length}`
+      : `${vis.length} Slides Loaded`;
+  }
+
+  function showSlide(targetEl) {
+    slides.forEach(s => s.classList.remove("current"));
+    targetEl.classList.add("current");
+    idx = slides.indexOf(targetEl);
+    renderCounter();
+    if (!presentMode) {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  function stepSlide(delta) {
+    const vis = visibleSlides();
+    let pos = vis.indexOf(slides[idx]);
+    if (pos < 0) pos = 0;
+    const nextPos = Math.min(vis.length - 1, Math.max(0, pos + delta));
+    showSlide(vis[nextPos]);
+  }
+
+  function toggleMode() {
+    presentMode = !presentMode;
+    stage.classList.toggle("present-mode", presentMode);
+    const btn = document.getElementById("btnMode");
+    btn.textContent = presentMode ? "Mode: Single Slide" : "Mode: Deck Scroll";
+    btn.classList.toggle("active", presentMode);
+    renderCounter();
+  }
+
+  function toggleSprint() {
+    const on = stage.classList.toggle("sprint-only");
+    document.getElementById("btnSprint").classList.toggle("active", on);
+    const vis = visibleSlides();
+    if (!vis.includes(slides[idx])) showSlide(vis[0]);
+    else renderCounter();
+  }
+
+  function toggleNotes() {
+    const on = document.body.classList.toggle("show-notes");
+    document.getElementById("btnNotes").classList.toggle("active", on);
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") {
+      e.preventDefault();
+      stepSlide(1);
+    } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+      e.preventDefault();
+      stepSlide(-1);
+    } else if (e.key === "n" || e.key === "N") {
+      toggleNotes();
+    } else if (e.key === "s" || e.key === "S") {
+      toggleSprint();
+    } else if (e.key === "m" || e.key === "M") {
+      toggleMode();
+    }
+  });
+  renderCounter();
+</script>
+
+</body>
+</html>

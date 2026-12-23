@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en" data-composition-id="scene-1-detect" data-composition-duration="4.4">
+  <body>
+    <template>
+      <style>
+        #root {
+          position: absolute;
+          inset: 0;
+          font-family: Inter, system-ui, sans-serif;
+          color: #F2F3F3;
+        }
+        .s1-safe {
+          position: absolute;
+          left: 112px;
+          top: 66px;
+          width: 1696px;
+          height: 948px;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+        }
+        .s1-topbar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          background: #161E2D;
+          border: 2px solid #2A3441;
+          border-radius: 16px;
+          padding: 18px 28px;
+        }
+        .s1-brand {
+          display: flex;
+          align-items: center;
+          gap: 16px;
+          font-size: 30px;
+          font-weight: 800;
+          letter-spacing: -0.02em;
+          color: #FFFFFF;
+        }
+        .s1-badges {
+          display: flex;
+          align-items: center;
+          gap: 16px;
+        }
+        .s1-pill {
+          font-family: "JetBrains Mono", monospace;
+          font-size: 28px;
+          font-weight: 700;
+          padding: 8px 18px;
+          border-radius: 10px;
+          border: 2px solid #2ECC71;
+          background: #0D261D;
+          color: #6EE7B7;
+        }
+        .s1-pill-fault {
+          font-family: "JetBrains Mono", monospace;
+          font-size: 28px;
+          font-weight: 700;
+          padding: 8px 18px;
+          border-radius: 10px;
+          border: 2px solid #D91515;
+          background: #2B1218;
+          color: #FCA5A5;
+          opacity: 0;
+        }
+        .s1-hook-box {
+          padding: 14px 4px;
+        }
+        .s1-hook-line1 {
+          font-size: 56px;
+          font-weight: 900;
+          letter-spacing: -0.03em;
+          line-height: 1.15;
+          color: #FFFFFF;
+          opacity: 0;
+        }
+        .s1-hook-line2 {
+          margin-top: 8px;
+          font-size: 48px;
+          font-weight: 800;
+          letter-spacing: -0.02em;
+          line-height: 1.18;
+          color: #FF9900;
+          opacity: 0;
+        }
+        .s1-console {
+          position: relative;
+          background: #161E2D;
+          border: 2px solid #2A3441;
+          border-radius: 20px;
+          padding: 32px;
+          box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+        }
+        .s1-console-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          margin-bottom: 28px;
+        }
+        .s1-console-title {
+          font-size: 32px;
+          font-weight: 700;
+          color: #F2F3F3;
+        }
+        .s1-dedup-pill {
+          font-family: "JetBrains Mono", monospace;
+          font-size: 28px;
+          font-weight: 700;
+          padding: 8px 18px;
+          border-radius: 10px;
+          border: 2px solid #539FE5;
+          background: #10253E;
+          color: #93C5FD;
+          opacity: 0;
+        }
+        .s1-dag-wrap {
+          position: relative;
+          height: 360px;
+        }
+        .s1-edges {
+          position: absolute;
+          inset: 0;
+          width: 100%;
+          height: 100%;
+          z-index: 1;
+        }
+        .s1-node {
+          position: absolute;
+          width: 480px;
+          background: #0F1B2A;
+          border: 3px solid #2ECC71;
+          border-radius: 16px;
+          padding: 20px 24px;
+          z-index: 2;
+        }
+        .s1-node-gw { left: 20px; top: 96px; width: 450px; }
+        .s1-node-ord { left: 575px; top: 96px; width: 510px; }
+        .s1-node-db { left: 1185px; top: 10px; width: 430px; }
+        .s1-node-cache { left: 1185px; top: 192px; width: 430px; }
+        .s1-node-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          margin-bottom: 10px;
+        }
+        .s1-node-name {
+          font-family: "JetBrains Mono", monospace;
+          font-size: 30px;
+          font-weight: 700;
+          color: #FFFFFF;
+        }
+        .s1-tag-green {
+          font-family: "JetBrains Mono", monospace;
+          font-size: 28px;
+          font-weight: 700;
+          color: #6EE7B7;
+        }
+        .s1-tag-root {
+          font-family: "JetBrains Mono", monospace;
+          font-size: 28px;
+          font-weight: 800;
+          padding: 3px 12px;
+          border-radius: 8px;
+          background: #D91515;
+          color: #FFFFFF;
+          opacity: 0;
+        }
+        .s1-tag-affected {
+          font-family: "JetBrains Mono", monospace;
+          font-size: 28px;
+          font-weight: 800;
+          padding: 3px 12px;
+          border-radius: 8px;
+          background: #FF9900;
+          color: #0F141A;
+          opacity: 0;
+        }
+        .s1-node-metric {
+          font-family: "JetBrains Mono", monospace;
+          font-size: 29px;
+          font-weight: 600;
+          color: #CBD5E1;
+          font-variant-numeric: tabular-nums;
+        }
+        .s1-scan-bar-bg {
+          margin-top: 24px;
+          height: 10px;
+          width: 100%;
+          border-radius: 6px;
+          background: #0F1B2A;
+          overflow: hidden;
+        }
+        .s1-scan-bar {
+          height: 100%;
+          width: 100%;
+          transform-origin: left center;
+          background: #FF9900;
+        }
+      </style>
+
+      <div id="root" data-composition-id="scene-1-detect" data-duration="4.4">
+        <div class="s1-safe">
+          <div class="s1-topbar">
+            <div class="s1-brand">
+              <svg width="36" height="36" viewBox="0 0 32 32" aria-hidden="true">
+                <path d="M16 4L6 8.5v7.2c0 6.1 4.3 11.7 10 13.3 5.7-1.6 10-7.2 10-13.3V8.5L16 4z" fill="none" stroke="#FF9900" stroke-width="2.5"/>
+                <path d="M11.5 16.5l3 3 6-6.5" fill="none" stroke="#2ECC71" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>Sentinel-PCC · Live Operations Console</span>
+            </div>
+            <div class="s1-badges">
+              <div id="s1-status-base" class="s1-pill">OOB AIRLOCK · ONLINE</div>
+              <div id="s1-status-peak" class="s1-pill-fault">PEAK ANOMALY z=4.80</div>
+            </div>
+          </div>
+
+          <div class="s1-hook-box">
+            <div id="s1-hook-1" class="s1-hook-line1">orders-service hits 91% RAM.</div>
+            <div id="s1-hook-2" class="s1-hook-line2">Checkout p99 spikes to 295ms.</div>
+          </div>
+
+          <div id="s1-console" class="s1-console">
+            <div class="s1-console-head">
+              <div class="s1-console-title">Service Health &amp; Dependency Map</div>
+              <div id="s1-dedup" class="s1-dedup-pill">6 duplicates grouped · orders-service:oom_leak</div>
+            </div>
+
+            <div class="s1-dag-wrap">
+              <svg class="s1-edges" viewBox="0 0 1632 360" data-layout-ignore aria-hidden="true">
+                <line x1="470" y1="170" x2="572" y2="170" stroke="#334155" stroke-width="4" />
+                <line id="s1-causal-edge" x1="572" y1="170" x2="470" y2="170" stroke="#FF9900" stroke-width="5" stroke-dasharray="10 8" opacity="0" />
+                <line x1="1085" y1="150" x2="1182" y2="80" stroke="#334155" stroke-width="4" />
+                <line x1="1085" y1="190" x2="1182" y2="260" stroke="#334155" stroke-width="4" />
+              </svg>
+
+              <div id="s1-card-gw" class="s1-node s1-node-gw">
+                <div class="s1-node-head">
+                  <span class="s1-node-name">api-gateway</span>
+                  <span id="s1-tag-gw" class="s1-tag-affected">AFFECTED</span>
+                </div>
+                <div id="s1-met-gw" class="s1-node-metric">p99 48ms · err 0.2%</div>
+              </div>
+
+              <div id="s1-card-ord" class="s1-node s1-node-ord">
+                <div class="s1-node-head">
+                  <span class="s1-node-name">orders-service</span>
+                  <span id="s1-tag-ord" class="s1-tag-root">ROOT CAUSE</span>
+                </div>
+                <div id="s1-met-ord" class="s1-node-metric">mem 51% · sha a1b2c3d4</div>
+              </div>
+
+              <div id="s1-card-db" class="s1-node s1-node-db">
+                <div class="s1-node-head">
+                  <span class="s1-node-name">orders-db</span>
+                  <span class="s1-tag-green">HEALTHY</span>
+                </div>
+                <div class="s1-node-metric">pool 36/100 (36%)</div>
+              </div>
+
+              <div id="s1-card-cache" class="s1-node s1-node-cache">
+                <div class="s1-node-head">
+                  <span class="s1-node-name">session-cache</span>
+                  <span class="s1-tag-green">HEALTHY</span>
+                </div>
+                <div class="s1-node-metric">pool 24/300 (8%)</div>
+              </div>
+            </div>
+
+            <div class="s1-scan-bar-bg">
+              <div id="s1-scan-bar" class="s1-scan-bar"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <script>
+        (function () {
+          "use strict";
+          var ENV = [{"t":0.0,"rms":0.336,"bass":0.199,"treble":0.023},{"t":0.25,"rms":0.239,"bass":0.046,"treble":0.062},{"t":0.5,"rms":0.073,"bass":0.027,"treble":0.058},{"t":0.75,"rms":0.036,"bass":0.008,"treble":0.007},{"t":1.0,"rms":0.232,"bass":0.039,"treble":0.27},{"t":1.25,"rms":0.244,"bass":0.02,"treble":0.019},{"t":1.5,"rms":0.311,"bass":0.029,"treble":0.071},{"t":1.75,"rms":0.236,"bass":0.01,"treble":0.044},{"t":2.0,"rms":0.199,"bass":0.001,"treble":0.008},{"t":2.25,"rms":0.18,"bass":0.013,"treble":0.005},{"t":2.5,"rms":0.219,"bass":0.008,"treble":0.009},{"t":2.75,"rms":0.353,"bass":0.012,"treble":0.287},{"t":3.0,"rms":0.369,"bass":0.127,"treble":0.04},{"t":3.25,"rms":0.123,"bass":0.007,"treble":0.013},{"t":3.5,"rms":0.207,"bass":0.01,"treble":0.007},{"t":3.75,"rms":0.246,"bass":0.001,"treble":0.002},{"t":4.0,"rms":0.228,"bass":0.002,"treble":0.011},{"t":4.25,"rms":0.128,"bass":0.001,"treble":0.011},{"t":4.5,"rms":0.349,"bass":0.191,"treble":0.034},{"t":4.75,"rms":0.08,"bass":0.023,"treble":0.032},{"t":5.0,"rms":0.292,"bass":0.013,"treble":0.071},{"t":5.25,"rms":0.109,"bass":0.086,"treble":0.005},{"t":5.5,"rms":0.057,"bass":0.026,"treble":0.02},{"t":5.75,"rms":0.109,"bass":0.021,"treble":0.058},{"t":6.0,"rms":0.348,"bass":0.015,"treble":0.307},{"t":6.25,"rms":0.242,"bass":0.017,"treble":0.035},{"t":6.5,"rms":0.096,"bass":0.004,"treble":0.019},{"t":6.75,"rms":0.228,"bass":0.011,"treble":0.004},{"t":7.0,"rms":0.183,"bass":0.004,"treble":0.005},{"t":7.25,"rms":0.067,"bass":0.001,"treble":0.009},{"t":7.5,"rms":0.325,"bass":0.093,"treble":0.31},{"t":7.75,"rms":0.037,"bass":0.005,"treble":0.013},{"t":8.0,"rms":0.065,"bass":0.01,"treble":0.019},{"t":8.25,"rms":0.221,"bass":0.002,"treble":0.062},{"t":8.5,"rms":0.259,"bass":0.002,"treble":0.021},{"t":8.75,"rms":0.736,"bass":0.478,"treble":0.12},{"t":9.0,"rms":0.307,"bass":0.249,"treble":0.031},{"t":9.25,"rms":0.659,"bass":0.476,"treble":0.364},{"t":9.5,"rms":0.231,"bass":0.238,"treble":0.017},{"t":9.75,"rms":0.296,"bass":0.221,"treble":0.293},{"t":10.0,"rms":0.385,"bass":0.275,"treble":0.02},{"t":10.25,"rms":0.311,"bass":0.224,"treble":0.013},{"t":10.5,"rms":0.274,"bass":0.176,"treble":0.021},{"t":10.75,"rms":0.387,"bass":0.224,"treble":0.034},{"t":11.0,"rms":0.305,"bass":0.25,"treble":0.046},{"t":11.25,"rms":0.255,"bass":0.174,"treble":0.02},{"t":11.5,"rms":0.559,"bass":0.411,"treble":0.177},{"t":11.75,"rms":0.459,"bass":0.206,"treble":0.062},{"t":12.0,"rms":0.672,"bass":0.489,"treble":0.129},{"t":12.25,"rms":0.274,"bass":0.203,"treble":0.026},{"t":12.5,"rms":0.292,"bass":0.179,"treble":0.105},{"t":12.75,"rms":0.301,"bass":0.166,"treble":0.018},{"t":13.0,"rms":0.275,"bass":0.187,"treble":0.026},{"t":13.25,"rms":0.355,"bass":0.206,"treble":0.021},{"t":13.5,"rms":0.33,"bass":0.276,"treble":0.063},{"t":13.75,"rms":0.309,"bass":0.24,"treble":0.07},{"t":14.0,"rms":0.233,"bass":0.233,"treble":0.028},{"t":14.25,"rms":0.338,"bass":0.259,"treble":0.03},{"t":14.5,"rms":0.219,"bass":0.215,"treble":0.04},{"t":14.75,"rms":0.623,"bass":0.399,"treble":0.248},{"t":15.0,"rms":0.327,"bass":0.118,"treble":0.085},{"t":15.25,"rms":0.668,"bass":0.415,"treble":0.265},{"t":15.5,"rms":0.316,"bass":0.195,"treble":0.054},{"t":15.75,"rms":0.272,"bass":0.17,"treble":0.041},{"t":16.0,"rms":0.238,"bass":0.179,"treble":0.073},{"t":16.25,"rms":0.362,"bass":0.194,"treble":0.115},{"t":16.5,"rms":0.374,"bass":0.174,"treble":0.141},{"t":16.75,"rms":0.259,"bass":0.196,"treble":0.156},{"t":17.0,"rms":0.463,"bass":0.268,"treble":0.18},{"t":17.25,"rms":0.266,"bass":0.009,"treble":0.036},{"t":17.5,"rms":0.725,"bass":0.545,"treble":0.246},{"t":17.75,"rms":0.176,"bass":0.051,"treble":0.135},{"t":18.0,"rms":0.776,"bass":0.566,"treble":0.433},{"t":18.25,"rms":0.178,"bass":0.028,"treble":0.12},{"t":18.5,"rms":0.28,"bass":0.016,"treble":0.09},{"t":18.75,"rms":0.246,"bass":0.01,"treble":0.05},{"t":19.0,"rms":0.418,"bass":0.287,"treble":0.225},{"t":19.25,"rms":0.316,"bass":0.251,"treble":0.09},{"t":19.5,"rms":0.428,"bass":0.286,"treble":0.326},{"t":19.75,"rms":0.364,"bass":0.247,"treble":0.082},{"t":20.0,"rms":0.208,"bass":0.026,"treble":0.027},{"t":20.25,"rms":0.381,"bass":0.193,"treble":0.161},{"t":20.5,"rms":0.547,"bass":0.413,"treble":0.073},{"t":20.75,"rms":0.76,"bass":0.615,"treble":0.239},{"t":21.0,"rms":0.569,"bass":0.323,"treble":0.153}];
+          var ordMetric = document.getElementById("s1-met-ord");
+          var gwMetric = document.getElementById("s1-met-gw");
+          var state = { mem: 51, p99: 48 };
+          var tl = gsap.timeline({ paused: true });
+
+          // Baseline scan runs continuously across scene so live UI stays responsive
+          tl.fromTo("#s1-scan-bar", { scaleX: 0.08 }, { scaleX: 1, duration: 4.35, ease: "none" }, 0);
+
+          // Fault injection on orders-service at beat 0.56s
+          tl.fromTo("#s1-card-ord", { borderColor: "#2ECC71", backgroundColor: "#0F1B2A" }, { borderColor: "#D91515", backgroundColor: "#26131C", duration: 0.22, ease: "power3.out" }, 0.56);
+          tl.fromTo("#s1-tag-ord", { opacity: 0, scale: 0.9 }, { opacity: 1, scale: 1, duration: 0.2, ease: "power4.out" }, 0.58);
+          tl.fromTo("#s1-status-peak", { opacity: 0, x: 14 }, { opacity: 1, x: 0, duration: 0.24, ease: "power4.out" }, 0.60);
+          tl.fromTo(state, { mem: 51 }, {
+            mem: 91, duration: 0.55, ease: "power2.out",
+            onUpdate: function () {
+              ordMetric.textContent = "mem " + Math.round(state.mem) + "% · sha a1b2c3d4";
+            }
+          }, 0.56);
+
+          // Causal cascade to api-gateway + alert coalescing
+          tl.fromTo("#s1-causal-edge", { opacity: 0 }, { opacity: 1, duration: 0.22 }, 0.86);
+          tl.fromTo("#s1-card-gw", { borderColor: "#2ECC71", backgroundColor: "#0F1B2A" }, { borderColor: "#FF9900", backgroundColor: "#241D14", duration: 0.24 }, 0.90);
+          tl.fromTo("#s1-tag-gw", { opacity: 0, scale: 0.9 }, { opacity: 1, scale: 1, duration: 0.2, ease: "power4.out" }, 0.92);
+          tl.fromTo(state, { p99: 48 }, {
+            p99: 295, duration: 0.55, ease: "power2.out",
+            onUpdate: function () {
+              gwMetric.textContent = "p99 " + Math.round(state.p99) + "ms · err 4.2%";
+            }
+          }, 0.90);
+          tl.fromTo("#s1-dedup", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.22, ease: "power3.out" }, 1.00);
+
+          // Early settled Hook Copy (settled before t=1.35s -> holds 3.0s cleanly!)
+          tl.fromTo("#s1-hook-1", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.20, ease: "power4.out" }, 0.72);
+          tl.fromTo("#s1-hook-2", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.20, ease: "power4.out" }, 1.08);
+
+          // Subtle audio-reactive aura synced to RMS/bass peaks; remains visible cleanly up to the hard cut at 4.4s
+          for (var i = 0; i < ENV.length; i++) {
+            var pt = ENV[i];
+            if (pt.t > 4.25) break;
+            var spread = Math.round(14 + pt.rms * 24 + pt.bass * 18);
+            var alpha = (0.14 + pt.rms * 0.20).toFixed(2);
+            tl.to("#s1-console", { boxShadow: "0 0 " + spread + "px rgba(217, 21, 21, " + alpha + "), 0 24px 60px rgba(0,0,0,0.45)", duration: 0.24 }, pt.t);
+          }
+
+          tl.seek(0);
+          window.__timelines = window.__timelines || {};
+          window.__timelines["scene-1-detect"] = tl;
+        })();
+      </script>
+    </template>
+  </body>
+</html>

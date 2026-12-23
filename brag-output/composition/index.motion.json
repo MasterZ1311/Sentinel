@@ -1,0 +1,29 @@
+{
+  "duration": 21.0,
+  "assertions": [
+    {
+      "kind": "appearsBy",
+      "selector": "#scene-1-detect",
+      "bySec": 0.2
+    },
+    {
+      "kind": "before",
+      "a": "#scene-1-detect",
+      "b": "#scene-2-verify"
+    },
+    {
+      "kind": "before",
+      "a": "#scene-2-verify",
+      "b": "#scene-3-recover"
+    },
+    {
+      "kind": "before",
+      "a": "#scene-3-recover",
+      "b": "#scene-4-outro"
+    },
+    {
+      "kind": "keepsMoving",
+      "withinSelector": "#root"
+    }
+  ]
+}
