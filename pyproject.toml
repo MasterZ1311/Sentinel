@@ -7,6 +7,7 @@ name = "sentinel-pcc"
 version = "0.1.0"
 description = "TRIVORA 2026 Project Sentinel: Proof-Carrying Autonomous Operations & N-1 Contingency Airlock"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115.0",

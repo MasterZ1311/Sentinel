@@ -1,6 +1,18 @@
 # Sentinel-PCC — Proof-Carrying Autonomous Operations & $N-1$ Contingency Airlock
 
+[![Sentinel-PCC CI](https://github.com/MasterZ1311/Sentinel/actions/workflows/ci.yml/badge.svg?branch=MZ-Main)](https://github.com/MasterZ1311/Sentinel/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
+
 Out-of-band, zero-LLM verification airlock and autonomous remediation control plane for **TRIVORA 2026: Project Sentinel** ([PROJECT SENTINEL.pdf](PROJECT%20SENTINEL.pdf)), grounded in [INNOVATION_DOSSIER.md](INNOVATION_DOSSIER.md).
+
+## Console Preview
+
+![Sentinel-PCC Service Health & Dependency Map showing causal path and N-1 root cause](docs/assets/dashboard-topology.png)
+*Live Service Health & Dependency Map tracing causal blast radius from `orders-db` (78% pool saturation) through `orders-service` to `api-gateway` with observed telemetry sparklines.*
+
+![Sentinel-PCC Safety Review & Approval blocking an unsafe N-1 restart before execution](docs/assets/dashboard-hitl.png)
+*Zero-LLM Trusted Verification Kernel blocking an unsafe restart (`db_pool=1.34`, `headroom=0.04`) in `1.52ms` before execution, with causal evidence and rollback proof card.*
 
 ## Architecture Overview (Layers 0–4)
 - **`sentinel_pcc/` (Control Plane & Zero-LLM Verification Airlock):**
