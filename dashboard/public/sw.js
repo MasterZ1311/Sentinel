@@ -1,7 +1,7 @@
 /* Sentinel-PCC Operations Console Service Worker
  * Security invariant: NEVER cache /api/* or /health responses (10s TTL + bearer tokens must remain fresh).
  */
-const CACHE_VERSION = "sentinel-pcc-v2";
+const CACHE_VERSION = "sentinel-pcc-v3";
 const STATIC_CACHE = `sentinel-static-${CACHE_VERSION}`;
 const SHELL_CACHE = `sentinel-shell-${CACHE_VERSION}`;
 

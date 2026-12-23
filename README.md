@@ -1,8 +1,14 @@
-# Sentinel-PCC — Proof-Carrying Autonomous Operations & $N-1$ Contingency Airlock
+<p align="center">
+  <img src="dashboard/public/icons/icon.svg" alt="Sentinel-PCC Argus Panoptes Logo" width="112" height="112" />
+</p>
 
-[![Sentinel-PCC CI](https://github.com/MasterZ1311/Sentinel/actions/workflows/ci.yml/badge.svg?branch=MZ-Main)](https://github.com/MasterZ1311/Sentinel/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
+<h1 align="center">Sentinel-PCC — Proof-Carrying Autonomous Operations &amp; N-1 Contingency Airlock</h1>
+
+<p align="center">
+  <a href="https://github.com/MasterZ1311/Sentinel/actions/workflows/ci.yml"><img src="https://github.com/MasterZ1311/Sentinel/actions/workflows/ci.yml/badge.svg?branch=MZ-Main" alt="Sentinel-PCC CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB.svg?logo=python&logoColor=white" alt="Python 3.11+" /></a>
+</p>
 
 Out-of-band, zero-LLM verification airlock and autonomous remediation control plane for **TRIVORA 2026: Project Sentinel** ([PROJECT SENTINEL.pdf](PROJECT%20SENTINEL.pdf)), grounded in [INNOVATION_DOSSIER.md](INNOVATION_DOSSIER.md).
 

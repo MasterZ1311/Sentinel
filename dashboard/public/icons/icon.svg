@@ -1,8 +1,70 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="108" fill="#0F141A"/>
-  <rect x="20" y="20" width="472" height="472" rx="92" fill="#161E2D" stroke="#2A3441" stroke-width="8"/>
-  <path d="M256 84L114 146v104c0 88 61 168 142 190 81-22 142-102 142-190V146L256 84z"
-        fill="#0F1B2A" stroke="#FF9900" stroke-width="24" stroke-linejoin="round"/>
-  <path d="M190 264l46 46 88-96"
-        fill="none" stroke="#2ECC71" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg-argus" cx="50%" cy="45%" r="62%">
+      <stop offset="0%" stop-color="#19283B"/>
+      <stop offset="100%" stop-color="#0B1118"/>
+    </radialGradient>
+    <linearGradient id="gold-argus" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFD479"/>
+      <stop offset="50%" stop-color="#FF9900"/>
+      <stop offset="100%" stop-color="#C86D00"/>
+    </linearGradient>
+    <radialGradient id="iris-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#5CF2A0"/>
+      <stop offset="100%" stop-color="#1EA85B"/>
+    </radialGradient>
+  </defs>
+
+  <!-- App Icon Tile -->
+  <rect width="512" height="512" rx="108" fill="url(#bg-argus)"/>
+  <rect x="18" y="18" width="476" height="476" rx="92" fill="none" stroke="#243548" stroke-width="4"/>
+
+  <!-- Greek Hoplite Aspis Circular Shield -->
+  <circle cx="256" cy="256" r="188" fill="#0E1724" stroke="url(#gold-argus)" stroke-width="15"/>
+  <circle cx="256" cy="256" r="164" fill="none" stroke="#283C52" stroke-width="3.5"/>
+
+  <!-- Subtle Classical Shield Compass Ticks -->
+  <g stroke="#FF9900" stroke-width="6" stroke-linecap="round" opacity="0.75">
+    <line x1="256" y1="68" x2="256" y2="94"/>
+    <line x1="256" y1="418" x2="256" y2="444"/>
+    <line x1="68" y1="256" x2="94" y2="256"/>
+    <line x1="418" y1="256" x2="444" y2="256"/>
+  </g>
+
+  <!-- Argus All-Seeing Orbital DAG Ring -->
+  <circle cx="256" cy="256" r="136" fill="none" stroke="#2F4963" stroke-width="3" stroke-dasharray="10 10"/>
+
+  <!-- Constellation / Dependency Edges Connecting Eyes to Central Vision -->
+  <g stroke="#3B5978" stroke-width="3.5">
+    <line x1="256" y1="120" x2="256" y2="176"/>
+    <line x1="256" y1="392" x2="256" y2="336"/>
+    <line x1="138" y1="188" x2="188" y2="218"/>
+    <line x1="374" y1="188" x2="324" y2="218"/>
+    <line x1="138" y1="324" x2="188" y2="294"/>
+    <line x1="374" y1="324" x2="324" y2="294"/>
+  </g>
+
+  <!-- Argus Constellation Watch-Nodes -->
+  <circle cx="256" cy="120" r="12" fill="#0E1724" stroke="#2ECC71" stroke-width="6"/>
+  <circle cx="256" cy="392" r="12" fill="#0E1724" stroke="#FF9900" stroke-width="6"/>
+  <circle cx="138" cy="188" r="10" fill="#FF9900"/>
+  <circle cx="374" cy="188" r="10" fill="#FF9900"/>
+  <circle cx="138" cy="324" r="10" fill="#2ECC71"/>
+  <circle cx="374" cy="324" r="10" fill="#2ECC71"/>
+
+  <!-- Stylized Geometric All-Seeing Eye -->
+  <path d="M116 256 Q256 146 396 256 Q256 366 116 256 Z"
+        fill="#0B131E" stroke="url(#gold-argus)" stroke-width="17" stroke-linejoin="round"/>
+  <path d="M142 256 Q256 172 370 256 Q256 340 142 256 Z"
+        fill="none" stroke="#263B52" stroke-width="3.5"/>
+
+  <!-- Outer Golden Iris Ring -->
+  <circle cx="256" cy="256" r="54" fill="#0E1928" stroke="url(#gold-argus)" stroke-width="11"/>
+
+  <!-- Emerald Verification Diamond Core Pupil -->
+  <polygon points="256,216 296,256 256,296 216,256"
+           fill="url(#iris-glow)"/>
+  <polygon points="256,236 276,256 256,276 236,256"
+           fill="#0B131E"/>
+  <circle cx="272" cy="240" r="6" fill="#FFFFFF" opacity="0.9"/>
 </svg>
