@@ -28,14 +28,36 @@
           gap: 24px;
         }
         .s4-shield-box {
-          width: 96px;
-          height: 96px;
-          border-radius: 22px;
-          background: #161E2D;
-          border: 3px solid #2ECC71;
+          width: 112px;
+          height: 112px;
+          border-radius: 26px;
+          background: #0B1118;
+          border: 3px solid #2A3441;
           display: flex;
           align-items: center;
           justify-content: center;
+          overflow: hidden;
+        }
+        .s4-meta-row {
+          display: flex;
+          align-items: center;
+          gap: 18px;
+          opacity: 0;
+        }
+        .s4-meta-pill {
+          font-family: "JetBrains Mono", monospace;
+          font-size: 28px;
+          font-weight: 700;
+          padding: 8px 20px;
+          border-radius: 10px;
+          border: 2px solid #2A3441;
+          background: #161E2D;
+          color: #CBD5E1;
+        }
+        .s4-meta-pill.green {
+          border-color: #2ECC71;
+          background: #0D261D;
+          color: #6EE7B7;
         }
         .s4-name {
           font-size: 74px;
@@ -71,9 +93,28 @@
         <div class="s4-safe">
           <div id="s4-logo" class="s4-logo-row">
             <div id="s4-shield" class="s4-shield-box">
-              <svg width="56" height="56" viewBox="0 0 32 32" aria-hidden="true">
-                <path d="M16 4L6 8.5v7.2c0 6.1 4.3 11.7 10 13.3 5.7-1.6 10-7.2 10-13.3V8.5L16 4z" fill="none" stroke="#FF9900" stroke-width="2.4"/>
-                <path d="M11.5 16.5l3 3 6-6.5" fill="none" stroke="#2ECC71" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+              <svg width="108" height="108" viewBox="0 0 512 512" aria-hidden="true">
+                <defs>
+                  <linearGradient id="s4-argus-gold" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#FFD479"/>
+                    <stop offset="50%" stop-color="#FF9900"/>
+                    <stop offset="100%" stop-color="#C86D00"/>
+                  </linearGradient>
+                </defs>
+                <rect width="512" height="512" rx="108" fill="#0B1118"/>
+                <circle cx="256" cy="256" r="188" fill="#0E1724" stroke="url(#s4-argus-gold)" stroke-width="18"/>
+                <circle cx="256" cy="256" r="136" fill="none" stroke="#2F4963" stroke-width="4" stroke-dasharray="10 10"/>
+                <circle cx="256" cy="120" r="13" fill="#0E1724" stroke="#2ECC71" stroke-width="7"/>
+                <circle cx="256" cy="392" r="13" fill="#0E1724" stroke="#FF9900" stroke-width="7"/>
+                <circle cx="138" cy="188" r="11" fill="#FF9900"/>
+                <circle cx="374" cy="188" r="11" fill="#FF9900"/>
+                <circle cx="138" cy="324" r="11" fill="#2ECC71"/>
+                <circle cx="374" cy="324" r="11" fill="#2ECC71"/>
+                <path d="M116 256 Q256 146 396 256 Q256 366 116 256 Z" fill="#0B131E" stroke="url(#s4-argus-gold)" stroke-width="18" stroke-linejoin="round"/>
+                <circle cx="256" cy="256" r="54" fill="#0E1928" stroke="url(#s4-argus-gold)" stroke-width="12"/>
+                <polygon points="256,214 298,256 256,298 214,256" fill="#2ECC71"/>
+                <polygon points="256,236 276,256 256,276 236,256" fill="#0B131E"/>
+                <circle cx="272" cy="240" r="6" fill="#FFFFFF" opacity="0.9"/>
               </svg>
             </div>
             <div class="s4-name">Sentinel-PCC</div>
@@ -81,9 +122,15 @@
 
           <div id="s4-claim" class="s4-claim">Zero-LLM Safety Airlock for Autonomous Operations</div>
 
+          <div id="s4-meta" class="s4-meta-row">
+            <div class="s4-meta-pill green">202 Tests Passing</div>
+            <div class="s4-meta-pill">4/4 Benchmarks PASS</div>
+            <div class="s4-meta-pill">MIT · SHA-Pinned CI</div>
+          </div>
+
           <div id="s4-terminal" class="s4-terminal">
-            <div class="s4-cmd">&gt; scripts/run_demo.ps1 -SmokeTest</div>
-            <div class="s4-pass">[SMOKE_DEMO_PASS] Scenarios 1-5 in 5.30s · Chain Verified</div>
+            <div class="s4-cmd">&gt; python experiments/run_all.py &amp;&amp; pytest -q</div>
+            <div class="s4-pass">[PASS] 0.0% ASR (0/35) · 100% N-1 Cascade Block · 202 passed</div>
           </div>
         </div>
       </div>
@@ -97,6 +144,7 @@
           // Crisp arrival at seam + rapid beat-locked reveals so final copy holds >3.4s completely dead still
           tl.fromTo("#s4-logo", { opacity: 1, scale: 1.04 }, { opacity: 1, scale: 1.0, duration: 0.22, ease: "power4.out" }, 0.0);
           tl.fromTo("#s4-claim", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.20, ease: "power4.out" }, 0.12);
+          tl.fromTo("#s4-meta", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.20, ease: "power3.out" }, 0.20);
           tl.fromTo("#s4-terminal", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.22, ease: "power3.out" }, 0.27); // beat-locked: 17.47s
 
           for (var i = 0; i < ENV.length; i++) {

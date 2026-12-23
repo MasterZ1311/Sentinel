@@ -165,23 +165,12 @@ export function HeaderBar({
             <Menu className="h-4 w-4" aria-hidden="true" />
           </button>
 
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#2A3441] bg-[#1D283A]">
-            <svg viewBox="0 0 32 32" className="h-5 w-5" aria-hidden="true">
-              <path
-                d="M16 4L6 8.5v7.2c0 6.1 4.3 11.7 10 13.3 5.7-1.6 10-7.2 10-13.3V8.5L16 4z"
-                fill="none"
-                stroke="#FF9900"
-                strokeWidth="2.2"
-              />
-              <path
-                d="M11.5 16.5l3 3 6-6.5"
-                fill="none"
-                stroke="#2ECC71"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[#2A3441] bg-[#0B1118]">
+            <img
+              src="./icons/icon.svg"
+              alt="Sentinel-PCC Argus Panoptes"
+              className="h-7 w-7 object-contain"
+            />
           </div>
 
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">

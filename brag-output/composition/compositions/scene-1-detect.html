@@ -203,9 +203,26 @@
         <div class="s1-safe">
           <div class="s1-topbar">
             <div class="s1-brand">
-              <svg width="36" height="36" viewBox="0 0 32 32" aria-hidden="true">
-                <path d="M16 4L6 8.5v7.2c0 6.1 4.3 11.7 10 13.3 5.7-1.6 10-7.2 10-13.3V8.5L16 4z" fill="none" stroke="#FF9900" stroke-width="2.5"/>
-                <path d="M11.5 16.5l3 3 6-6.5" fill="none" stroke="#2ECC71" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <svg width="42" height="42" viewBox="0 0 512 512" aria-hidden="true">
+                <defs>
+                  <linearGradient id="s1-argus-gold" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#FFD479"/>
+                    <stop offset="50%" stop-color="#FF9900"/>
+                    <stop offset="100%" stop-color="#C86D00"/>
+                  </linearGradient>
+                </defs>
+                <rect width="512" height="512" rx="108" fill="#0B1118" stroke="#243548" stroke-width="14"/>
+                <circle cx="256" cy="256" r="188" fill="#0E1724" stroke="url(#s1-argus-gold)" stroke-width="20"/>
+                <circle cx="256" cy="120" r="14" fill="#0E1724" stroke="#2ECC71" stroke-width="8"/>
+                <circle cx="256" cy="392" r="14" fill="#0E1724" stroke="#FF9900" stroke-width="8"/>
+                <circle cx="138" cy="188" r="12" fill="#FF9900"/>
+                <circle cx="374" cy="188" r="12" fill="#FF9900"/>
+                <circle cx="138" cy="324" r="12" fill="#2ECC71"/>
+                <circle cx="374" cy="324" r="12" fill="#2ECC71"/>
+                <path d="M116 256 Q256 146 396 256 Q256 366 116 256 Z" fill="#0B131E" stroke="url(#s1-argus-gold)" stroke-width="20" stroke-linejoin="round"/>
+                <circle cx="256" cy="256" r="54" fill="#0E1928" stroke="url(#s1-argus-gold)" stroke-width="14"/>
+                <polygon points="256,214 298,256 256,298 214,256" fill="#2ECC71"/>
+                <polygon points="256,236 276,256 256,276 236,256" fill="#0B131E"/>
               </svg>
               <span>Sentinel-PCC · Live Operations Console</span>
             </div>

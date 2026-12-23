@@ -39,7 +39,7 @@ Create a `21.0s` polished Reproducible Demonstration video showcasing **Sentinel
   - `Safe Limit <= 75% Pool`
   - `Chain Verified`
   - `Zero-LLM Safety Airlock for Autonomous Operations`
-  - `scripts/run_demo.ps1 -SmokeTest`
+  - `python experiments/run_all.py && pytest -q`
 
 ## Creative Direction
 - **Tone preset:** `polished`
@@ -47,7 +47,7 @@ Create a `21.0s` polished Reproducible Demonstration video showcasing **Sentinel
 - **LOOK line:** `LOOK: dark graphite console canvas #0F1B2A, raised panel cards #161E2D, crisp 2px steel borders #2A3441, high-contrast ink #F2F3F3, AWS-ops orange accent #FF9900, emerald recovery #2ECC71, crimson fault #D91515, telemetry blue #539FE5, Inter (700/900) display headings, JetBrains Mono (500/700) metrics >= 28px.`
 - **Angle:** Show the exact failure-to-recovery loop of Sentinel-PCC cleanly in 4 focused scenes (`21.0s`), starting immediately with live UI on Frame 0 so every frame communicates working software instead of marketing abstractions.
 - **Hook:** Baseline green topology turns critical crimson at `0.56s` as `orders-service` hits `91%` memory and `api-gateway` p99 spikes to `295ms`.
-- **Outro / punchline:** Reproducible CLI verification (`scripts/run_demo.ps1 -SmokeTest -> 5.30s PASS`) beside the Sentinel-PCC shield mark and `"Zero-LLM Safety Airlock for Autonomous Operations"`.
+- **Outro / punchline:** Verified benchmark & test anchor (`python experiments/run_all.py && pytest -q -> [PASS] 0.0% ASR (0/35) · 100% N-1 Cascade Block · 202 passed`) beside the **Argus Panoptes** emblem, `"Zero-LLM Safety Airlock for Autonomous Operations"`, and verification pills (`202 Tests Passing · 4/4 Benchmarks PASS · MIT · SHA-Pinned CI`).
 - **Avoid:**
   - Generic SaaS copy
   - Abstract filler waveforms or decorative particles
@@ -66,7 +66,7 @@ Create a `21.0s` polished Reproducible Demonstration video showcasing **Sentinel
 1. **Scene 1 (`scene-1-detect`) — `0.0s -> 4.4s` (`duration 4.4s`):** Live 4-service topology starts visible at Frame 0; fault strikes `orders-service` at `0.56s` (`MEM 91%`, `p99 295ms`, `z=4.80`, `6 duplicates grouped`); hook copy locks above and holds cleanly until beat `4.39s`.
 2. **Scene 2 (`scene-2-verify`) — `4.4s -> 10.8s` (`duration 6.4s`):** Untrusted Diagnosis vs Zero-LLM TVK airlock: scrubber redaction chip + 3 sequential Gate Cards (Causal/Taint Clean, N-1 `+44.0% headroom`, Blocks `REJECTED_N1` & `0.0% ASR` injection) culminating in emerald `APPROVED_AUTO · 0.32ms` verdict stamp at strong cue `8.74s`.
 3. **Scene 3 (`scene-3-recover`) — `10.8s -> 17.2s` (`duration 6.4s`):** Interactive **3-Line Proof Card** (`EOP-OOM-CLAMP`) + cursor click action -> beat-locked **`13.11s`** metric transition (`91% -> 42% MEM`, `295ms -> 28ms p99`, `3/3 POLLS · RECOVERED`) + `PoEM HMAC-SHA256: Chain Verified · EU DORA Art. 19 Ready`.
-4. **Scene 4 (`scene-4-outro`) — `17.2s -> 21.0s` (`duration 3.8s`):** Sentinel-PCC shield mark, `"Zero-LLM Safety Airlock for Autonomous Operations"`, and reproducible CLI output (`scripts/run_demo.ps1 -SmokeTest` -> `[SMOKE_DEMO_PASS] Scenarios 1-5 in 5.30s · Chain Verified`) locked on **`17.47s`** strong beat and held settled for `> 3.4s`.
+4. **Scene 4 (`scene-4-outro`) — `17.2s -> 21.0s` (`duration 3.8s`):** Sentinel-PCC **Argus Panoptes** mark, `"Zero-LLM Safety Airlock for Autonomous Operations"`, verification pills (`202 Tests Passing · 4/4 Benchmarks PASS · MIT · SHA-Pinned CI`), and verified CLI output (`python experiments/run_all.py && pytest -q` -> `[PASS] 0.0% ASR (0/35) · 100% N-1 Cascade Block · 202 passed`) locked on **`17.47s`** strong beat and held settled for `> 3.4s`.
 
 ## Audio
 - **Audio role:** Steady, restrained instrumental bed with clean motion-matched UI/impact cues.

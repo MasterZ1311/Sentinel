@@ -15,7 +15,7 @@ Frame 0 opens directly inside the Sentinel-PCC Operations Console (`#0F1B2A`): c
 - Simulated operator cursor interacting with the real **3-Line Proof Card**, approving autonomous `EOP-OOM-CLAMP (restart_service)`, watching live telemetry recover (`MEM 91% -> 42%`, `p99 295ms -> 28ms`, `3/3 Hold Polls RECOVERED`), and locking a verified `PoEM HMAC-SHA256` + `EU DORA Art. 19` entry.
 
 ## Outro / punchline
-Reproducible command anchor (`scripts/run_demo.ps1 -SmokeTest -> 5.30s PASS`) beside the Sentinel-PCC shield emblem: `"Zero-LLM Safety Airlock for Autonomous Operations"` (`132/132 Tests Passing · Chain Verified`).
+Verified test & benchmark anchor (`python experiments/run_all.py && pytest -q -> [PASS] 0.0% ASR (0/35) · 100% N-1 Cascade Block · 202 passed`) beside the **Argus Panoptes** emblem: `"Zero-LLM Safety Airlock for Autonomous Operations"` (`202 Tests Passing · 4/4 Benchmarks PASS · MIT · SHA-Pinned CI`).
 
 ## User flow worth showing
 **Entry -> Key Action -> Result:** Service topology detects live OOM fault (`mem_util 91%`, `z=4.80`) &rarr; Zero-LLM TVK runs 5 deterministic gates and populates the 3-Line Proof Card (`EOP-OOM-CLAMP`, N-1 headroom `+44.0%`) &rarr; Hold-Window Guard confirms recovery (`42% MEM`, `28ms p99`) and seals the immutable `PoEM HMAC-SHA256` chain.
@@ -80,7 +80,7 @@ Centered **3-Line Proof Card** (`Action: EOP-OOM-CLAMP (restart_service)`, `Span
 - **Transition mood:** Clean focus settle -> Scene 4 (`17.2s`, landing right onto **`17.47s`** strong beat).
 
 ### Scene 4 — Reproducible CLI & Brand Outro (`reproducible-outro`) — 3.8s (`17.2s -> 21.0s`)
-Sentinel-PCC shield emblem, `"Sentinel-PCC"`, `"Zero-LLM Safety Airlock for Autonomous Operations"`, and crisp terminal strip running `scripts/run_demo.ps1 -SmokeTest` (`[SMOKE_DEMO_PASS] Scenarios 1-5 in 5.30s · Chain Verified`) lock in cleanly at **`17.47s`** strong beat and hold dead still for **`> 3.4s`** while music gently fades out.
+Sentinel-PCC **Argus Panoptes** emblem, `"Sentinel-PCC"`, `"Zero-LLM Safety Airlock for Autonomous Operations"`, verification pills (`202 Tests Passing · 4/4 Benchmarks PASS · MIT · SHA-Pinned CI`), and terminal strip running `python experiments/run_all.py && pytest -q` (`[PASS] 0.0% ASR (0/35) · 100% N-1 Cascade Block · 202 passed`) lock in cleanly at **`17.47s`** strong beat and hold dead still for **`> 3.4s`** while music gently fades out.
 - **Sequential/interaction:** Minimal terminal output reveal (`0.3s`), then crisp settled hold.
 - **Audio intent:** Decisive sign-off — single resonant bell accent landing at `17.5s` while music bed fades smoothly to zero at `21.0s`.
 - **Audio-coupled idea:** Brand lockup beat-locked to **`17.47s`** strong cue.
