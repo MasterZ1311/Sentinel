@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Command,
+  Cpu,
   FileCheck2,
   FlaskConical,
   GitBranch,
@@ -130,6 +131,15 @@ export function CommandPaletteModal({
         keywords: "slo error budget burn rate circuit breaker bulkhead inventory",
         icon: Zap,
         run: () => onSelectSection("resilience"),
+      },
+      {
+        id: "nav-hardware",
+        group: "Views",
+        label: "Go to PC & Kernel Audit",
+        hint: "7",
+        keywords: "hardware pc cpu ram storage nvme smart battery power watts bios age replace kernel audit",
+        icon: Cpu,
+        run: () => onSelectSection("hardware"),
       },
       {
         id: "act-scan",

@@ -23,7 +23,7 @@ from sentinel_pcc.chaos import ChaosExperimentSpec
 from sentinel_pcc.orchestrator import _ACTIVE_HOLD_STATUS
 from sentinel_pcc.remediation import DoraComplianceHook
 from sentinel_pcc.slo import SLOSpec
-from sentinel_pcc.telemetry import normalize_telemetry_payload
+from sentinel_pcc.telemetry import inspect_system_hardware, normalize_telemetry_payload
 from sentinel_pcc.ui_routes import create_ui_router
 
 if TYPE_CHECKING:
@@ -117,6 +117,15 @@ def register_control_plane_routes(
                 "X-Accel-Buffering": "no",
             },
         )
+
+    @api.get("/host/audit")
+    def get_host_system_audit(
+        refresh: bool = Query(default=False),
+        x_control_plane_token: str | None = Header(default=None, alias="X-Control-Plane-Token"),
+    ) -> dict[str, Any]:
+        """Deep host CPU, RAM, storage, SMART, power, firmware, kernel, and lifecycle audit."""
+        _require_read_auth_if_configured(x_control_plane_token)
+        return inspect_system_hardware(force_refresh=refresh).model_dump(mode="json")
 
     @api.get("/telemetry/snapshot")
     def get_telemetry_snapshot(

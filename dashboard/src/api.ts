@@ -8,6 +8,7 @@ import type {
   ExtensionsSummary,
   ForensicEvidencePack,
   HealthResponse,
+  HostSystemAudit,
   IncidentRecord,
   LedgerVerifyResult,
   MonitorScanResult,
@@ -485,6 +486,17 @@ export interface TelemetryIngestAutoResponse {
   span_count: number;
   alert_count: number;
   auto_heal_result?: Record<string, unknown> | null;
+}
+
+export async function fetchHostSystemAudit(
+  options: { refresh?: boolean; controlPlaneToken?: string } = {}
+): Promise<HostSystemAudit> {
+  const qs = options.refresh ? "?refresh=true" : "";
+  return fetchJson<HostSystemAudit>(
+    resolveApiUrl(`/api/v1/host/audit${qs}`),
+    { headers: buildAuthHeaders(options.controlPlaneToken) },
+    30000
+  );
 }
 
 export async function ingestTelemetryAuto(

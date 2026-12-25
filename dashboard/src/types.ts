@@ -501,6 +501,289 @@ export interface SentinelDesktopBridge {
   onCommandPalette?: (cb: () => void) => () => void;
 }
 
+export type AuditSourceState = "ok" | "partial" | "permission_denied" | "unavailable" | "skipped";
+export type LimitStatus = "optimal" | "warning" | "critical" | "unavailable";
+
+export interface DataSourceStatus {
+  source: string;
+  status: AuditSourceState;
+  detail: string;
+}
+
+export interface CpuDeepInfo {
+  name: string | null;
+  manufacturer: string | null;
+  architecture: string | null;
+  socket: string | null;
+  physical_cores: number | null;
+  logical_processors: number;
+  current_clock_mhz: number | null;
+  max_clock_mhz: number | null;
+  l2_cache_kb: number | null;
+  l3_cache_kb: number | null;
+  virtualization_enabled: boolean | null;
+  utilization_pct: number;
+  load_avg_1m: number | null;
+  load_avg_5m: number | null;
+  load_avg_15m: number | null;
+  processor_queue_length: number | null;
+  temperature_c: number | null;
+  temperature_source: string | null;
+}
+
+export interface MemoryModuleInfo {
+  slot: string;
+  capacity_gb: number;
+  speed_mts: number | null;
+  configured_speed_mts: number | null;
+  memory_type: string | null;
+  form_factor: string | null;
+  manufacturer: string | null;
+  part_number: string | null;
+}
+
+export interface MemoryDeepInfo {
+  total_gb: number;
+  used_gb: number;
+  available_gb: number;
+  utilization_pct: number;
+  swap_total_gb: number | null;
+  swap_used_gb: number | null;
+  swap_utilization_pct: number | null;
+  total_slots: number | null;
+  populated_slots: number;
+  max_supported_gb: number | null;
+  ecc_supported: boolean | null;
+  channel_mode_hint: string | null;
+  theoretical_bandwidth_gbs: number | null;
+  modules: MemoryModuleInfo[];
+}
+
+export interface StoragePartitionInfo {
+  mount: string;
+  filesystem: string | null;
+  total_gb: number;
+  used_gb: number;
+  free_gb: number;
+  utilization_pct: number;
+  free_pct: number;
+}
+
+export interface PhysicalDiskInfo {
+  device_id: string | null;
+  model: string;
+  media_type: string | null;
+  bus_type: string | null;
+  size_gb: number | null;
+  health_status: string | null;
+  operational_status: string | null;
+  firmware_version: string | null;
+  serial_number: string | null;
+  temperature_c: number | null;
+  temperature_max_c: number | null;
+  wear_pct: number | null;
+  power_on_hours: number | null;
+  power_cycles: number | null;
+  read_errors_total: number | null;
+  write_errors_total: number | null;
+  read_errors_uncorrected: number | null;
+  write_errors_uncorrected: number | null;
+  read_latency_max_ms: number | null;
+  write_latency_max_ms: number | null;
+  flush_latency_max_ms: number | null;
+  smart_status: "ok" | "permission_denied" | "unavailable";
+}
+
+export interface DiskIoSummary {
+  current_disk_queue_length: number | null;
+  read_mb_per_sec: number | null;
+  write_mb_per_sec: number | null;
+  avg_read_ms: number | null;
+  avg_write_ms: number | null;
+  pct_disk_time: number | null;
+}
+
+export interface PowerBatteryInfo {
+  present: boolean;
+  name: string | null;
+  on_ac_power: boolean | null;
+  status_label: string | null;
+  charge_pct: number | null;
+  design_capacity_mwh: number | null;
+  full_charge_capacity_mwh: number | null;
+  health_pct: number | null;
+  wear_pct: number | null;
+  cycle_count: number | null;
+  voltage_mv: number | null;
+  active_power_plan: string | null;
+  battery_source: string | null;
+}
+
+export interface PowerBudgetEstimate {
+  chassis_class: "laptop" | "desktop" | "workstation" | "server" | "unknown";
+  estimation_method: "component_class_heuristic";
+  measured_total_watts: number | null;
+  cpu_tdp_est_watts: number;
+  idle_watts_est: number;
+  typical_load_watts_est: number;
+  peak_watts_est: number;
+  recommended_supply_watts: number;
+  headroom_pct_applied: number;
+  breakdown: Array<{ component: string; watts: number }>;
+  note: string;
+}
+
+export interface PowerEventHistory {
+  window_days: number;
+  power_on_boot_count: number | null;
+  clean_shutdown_count: number | null;
+  unexpected_shutdown_count: number | null;
+  bugcheck_bsod_count: number | null;
+  oldest_boot_in_window_utc: string | null;
+  latest_boot_utc: string | null;
+  event_log_accessible: boolean;
+  source: string | null;
+}
+
+export interface PlatformFirmwareInfo {
+  system_manufacturer: string | null;
+  system_model: string | null;
+  system_type: string | null;
+  motherboard_manufacturer: string | null;
+  motherboard_product: string | null;
+  motherboard_version: string | null;
+  bios_manufacturer: string | null;
+  bios_version: string | null;
+  bios_release_date: string | null;
+  os_install_date: string | null;
+  tpm_present: boolean | null;
+  tpm_ready: boolean | null;
+  tpm_enabled: boolean | null;
+  tpm_version: string | null;
+  secure_boot_enabled: boolean | null;
+  vbs_status: string | null;
+  hvci_running: boolean | null;
+  hypervisor_present: boolean | null;
+}
+
+export interface GpuDeviceInfo {
+  name: string;
+  adapter_ram_mb: number | null;
+  driver_version: string | null;
+  driver_date: string | null;
+  resolution: string | null;
+  refresh_rate_hz: number | null;
+  status: string | null;
+  utilization_pct: number | null;
+  temperature_c: number | null;
+  power_draw_watts: number | null;
+  vram_used_mb: number | null;
+  vram_total_mb: number | null;
+}
+
+export interface NetworkInterfaceInfo {
+  name: string;
+  description: string | null;
+  status: string | null;
+  link_speed_mbps: number | null;
+  media_type: string | null;
+  mac_address: string | null;
+  driver_version: string | null;
+  rx_bytes: number | null;
+  tx_bytes: number | null;
+  rx_errors: number | null;
+  tx_errors: number | null;
+}
+
+export interface KernelRuntimeInfo {
+  process_count: number | null;
+  thread_count: number | null;
+  handle_count: number | null;
+  context_switches_per_sec: number | null;
+  interrupts_per_sec: number | null;
+  system_calls_per_sec: number | null;
+  tcp_established: number;
+  uptime_sec: number | null;
+  boot_time_utc: string | null;
+  page_size_bytes: number | null;
+  python_version: string;
+  process_rss_mb: number;
+  process_cpu_pct: number;
+}
+
+export interface LimitCheckItem {
+  id: string;
+  category: string;
+  metric: string;
+  current_display: string;
+  ideal_limit: string;
+  warning_limit: string;
+  status: LimitStatus;
+  detail: string;
+}
+
+export interface ComponentScore {
+  category: string;
+  score: number | null;
+  status: LimitStatus;
+  summary: string;
+}
+
+export interface UpgradeRecommendation {
+  priority: "critical" | "high" | "medium" | "low";
+  component: string;
+  title: string;
+  rationale: string;
+  suggested_action: string;
+}
+
+export interface SystemDesignerAdvisory {
+  overall_score: number;
+  grade: string;
+  overall_status: "optimal" | "warning" | "critical";
+  estimated_age_years: number | null;
+  age_basis: string;
+  age_confidence: "high" | "medium" | "low";
+  expected_remaining_years_est: string;
+  replacement_verdict: "keep" | "monitor" | "plan_upgrade" | "replace_now";
+  replacement_summary: string;
+  power_budget: PowerBudgetEstimate;
+  component_scores: ComponentScore[];
+  limit_checks: LimitCheckItem[];
+  recommendations: UpgradeRecommendation[];
+  designer_brief: string;
+}
+
+export interface HostSystemAudit {
+  collected_at_utc: string;
+  collector_duration_ms: number;
+  cache_hit: boolean;
+  is_elevated: boolean;
+  elevation_hint: string;
+  redacted_for_prod: boolean;
+  hostname: string;
+  os_platform: string;
+  os_caption: string;
+  os_version: string;
+  os_build: string | null;
+  kernel_version: string;
+  architecture: string;
+  cpu: CpuDeepInfo;
+  memory: MemoryDeepInfo;
+  storage_partitions: StoragePartitionInfo[];
+  physical_disks: PhysicalDiskInfo[];
+  disk_io: DiskIoSummary;
+  battery: PowerBatteryInfo;
+  power_events: PowerEventHistory;
+  platform_firmware: PlatformFirmwareInfo;
+  gpus: GpuDeviceInfo[];
+  network_interfaces: NetworkInterfaceInfo[];
+  kernel: KernelRuntimeInfo;
+  data_sources: DataSourceStatus[];
+  unavailable_fields: string[];
+  advisory: SystemDesignerAdvisory | null;
+}
+
 declare global {
   interface Window {
     sentinelDesktop?: SentinelDesktopBridge;

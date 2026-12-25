@@ -37,6 +37,7 @@ import { OperationsGuidePanel } from "./components/OperationsGuidePanel";
 import { PoemLedgerPanel } from "./components/PoemLedgerPanel";
 import { PlugAndPlayPanel } from "./components/PlugAndPlayPanel";
 import { SloResiliencePanel } from "./components/SloResiliencePanel";
+import { SystemDiagnosticsPanel } from "./components/SystemDiagnosticsPanel";
 import { TopologyHealthPanel } from "./components/TopologyHealthPanel";
 import { WhatIfSimulatorModal } from "./components/WhatIfSimulatorModal";
 import {
@@ -83,6 +84,7 @@ const VALID_SECTIONS: ReadonlySet<string> = new Set([
   "hitl",
   "ledger",
   "resilience",
+  "hardware",
 ]);
 
 function readInitialSection(): ConsoleSection {
@@ -799,8 +801,10 @@ export function App() {
     hitl: "Safety & Approvals",
     ledger: "Audit Log & Scores",
     resilience: "SLOs & Resilience",
+    hardware: "PC & Kernel Audit",
   };
 
+  const showHardware = activeSection === "hardware";
   const showTopology = activeSection === "overview" || activeSection === "topology";
   const showIncidents = activeSection === "overview" || activeSection === "incidents";
   const showHitl = activeSection === "overview" || activeSection === "hitl";
@@ -915,7 +919,14 @@ export function App() {
             </div>
           </div>
 
-          {/* Live Console Summary Strip */}
+          {showHardware ? (
+            <SystemDiagnosticsPanel
+              controlPlaneToken={controlPlaneToken}
+              isLive={isLive}
+            />
+          ) : (
+            <>
+              {/* Live Console Summary Strip */}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="panel-surface px-4 py-3">
               <div className="text-xs text-[#94A3B8]">Healthy Services</div>
@@ -1086,6 +1097,8 @@ export function App() {
               onRunChaos={(spec) => void handleRunChaos(spec)}
               isRunningChaos={isRunningChaos}
             />
+          )}
+            </>
           )}
         </main>
       </div>

@@ -3,6 +3,7 @@ import { useDialogFocusTrap } from "../hooks/useDialogFocusTrap";
 import {
   Activity,
   ChevronLeft,
+  Cpu,
   FileCheck2,
   GitBranch,
   LayoutDashboard,
@@ -18,7 +19,8 @@ export type ConsoleSection =
   | "incidents"
   | "hitl"
   | "ledger"
-  | "resilience";
+  | "resilience"
+  | "hardware";
 
 interface ConsoleSidebarProps {
   activeSection: ConsoleSection;
@@ -88,6 +90,11 @@ export function ConsoleSidebar({
       icon: Zap,
       badge: sloAlertCount,
       badgeTone: sloAlertCount > 0 ? "warn" : "neutral",
+    },
+    {
+      id: "hardware",
+      label: "PC & Kernel Audit",
+      icon: Cpu,
     },
   ];
 
